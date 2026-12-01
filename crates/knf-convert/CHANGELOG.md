@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [**breaking**] `ReadError::NotUtf8` identifies readable files with invalid UTF-8. Downstream exhaustive matches on `ReadError` must handle the new variant.
+
 ## [0.9.0](https://github.com/binado/knf/compare/knf-convert-v0.8.1...knf-convert-v0.9.0) - 2026-11-21
 
 ### Added

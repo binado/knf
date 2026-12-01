@@ -11,14 +11,14 @@ pub(crate) fn shallow_at(glob: Option<&KeyGlobPattern>, path: &[Seg]) -> bool {
     let Some(keys) = path
         .iter()
         .map(|seg| match seg {
-            Seg::Key(key) => Some(key.clone()),
+            Seg::Key(key) => Some(key.as_str()),
             Seg::Index(_) => None,
         })
         .collect::<Option<Vec<_>>>()
     else {
         return false;
     };
-    (1..=keys.len()).any(|end| glob.matches_keys(&keys[..end]))
+    (1..=keys.len()).any(|end| glob.matches_segments(&keys[..end]))
 }
 
 /// Merge options.
@@ -81,17 +81,13 @@ pub fn merge_configs(
     }
 }
 
-fn merge_at(base: &mut Value, over: Value, opts: &MergeOptions, path: &mut Vec<String>) {
+fn merge_at(base: &mut Value, over: Value, opts: &MergeOptions, path: &mut Vec<Seg>) {
     match (base, over) {
         (Value::Object(base), Value::Object(over)) => {
             for (key, value) in over {
                 if let Some(slot) = base.get_mut(&key) {
-                    path.push(key);
-                    if opts
-                        .shallow
-                        .as_ref()
-                        .is_some_and(|glob| glob.matches_keys(path))
-                    {
+                    path.push(Seg::Key(key));
+                    if shallow_at(opts.shallow.as_ref(), path) {
                         *slot = value;
                     } else {
                         merge_at(slot, value, opts, path);

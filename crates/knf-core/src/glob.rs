@@ -72,6 +72,10 @@ fn encode(byte: u8) -> u8 {
 impl KeyGlobPattern {
     /// Match key segments. The empty slice (document root) never matches.
     pub fn matches_keys(&self, keys: &[String]) -> bool {
+        self.matches_segments(keys)
+    }
+
+    pub(crate) fn matches_segments(&self, keys: &[impl AsRef<str>]) -> bool {
         if keys.is_empty() {
             return false;
         }
@@ -80,7 +84,7 @@ impl KeyGlobPattern {
             if index != 0 {
                 candidate.push(b'/');
             }
-            candidate.extend(key.bytes().map(encode));
+            candidate.extend(key.as_ref().bytes().map(encode));
         }
         self.0.matches(candidate)
     }

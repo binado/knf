@@ -5,7 +5,7 @@ command can sit on ``PATH`` without a second package.
 """
 
 
-def main() -> None:
+def main() -> int:
     from ._knf import cli
 
-    cli()
+    return cli()

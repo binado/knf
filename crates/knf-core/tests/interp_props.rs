@@ -42,6 +42,31 @@ fn arb_doc() -> impl Strategy<Value = Value> {
     arb_object(arb_value())
 }
 
+#[test]
+fn quoted_and_ancestor_shallow_selectors_replace_in_both_merges() {
+    let layer = |key: &str, number| {
+        let mut value = Value::Integer(number);
+        for key in [key, "pool", "api.v1", "services"] {
+            value = Value::Object([(key.into(), value)].into_iter().collect());
+        }
+        value
+    };
+    let base = layer("old", 1);
+    let over = layer("new", 2);
+    for pattern in ["services.'api.v1'.pool", "services.'api.v1'", "services"] {
+        let opts = MergeOptions {
+            shallow: Some(pattern.parse().unwrap()),
+        };
+        let configs = [base.clone(), over.clone()];
+        assert_eq!(merge(configs.clone(), &opts), over, "{pattern}");
+        assert_eq!(
+            merge_with_interpolation(configs, &opts, &options(None)).unwrap(),
+            over,
+            "{pattern}"
+        );
+    }
+}
+
 proptest! {
     #[test]
     fn configs_without_references_fold_like_plain_merge(

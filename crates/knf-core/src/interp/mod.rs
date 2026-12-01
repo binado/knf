@@ -20,13 +20,12 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 
-use crate::glob::KeyGlobPattern;
 use crate::{MergeOptions, RefPath, Seg, Value};
 
 pub use error::{Cycle, InterpError, Origin, Problem, ProblemKind, Problems, Syntax};
 pub use scan::ScanError;
 
-use graph::{Body, Expr, Id, Node, Object, Part, Shape, Stack};
+use graph::{Body, Expr, Graph, Id, Node, Object, Part, Shape, Stack};
 use report::{Outcome, Reported, Sink};
 
 /// The environment namespace, matched as a literal prefix so `${a:b}` is the
@@ -83,14 +82,14 @@ pub fn merge_with_interpolation(
     merge_options: &MergeOptions,
     options: &InterpolationOptions,
 ) -> Result<Value, InterpError> {
+    let (graph, doc, context) =
+        Graph::from_configs(configs, merge_options.shallow.as_ref(), options.context);
     let mut resolver = Resolver {
         env: options.env,
         parse_inline: options.parse_inline,
-        shallow: merge_options.shallow.as_ref(),
-        nodes: Vec::new(),
-        doc: 0,
-        context: None,
-        merges: HashMap::new(),
+        graph,
+        doc,
+        context,
         shapes: HashMap::new(),
         targets: HashMap::new(),
         shaping: Vec::new(),
@@ -98,16 +97,6 @@ pub fn merge_with_interpolation(
         visiting: Vec::new(),
         sink: Sink::default(),
     };
-    let output = Origin::Output;
-    let mut doc = resolver.add(Expr::Object(Object::new()), output, Vec::new());
-    for config in configs {
-        let config = resolver.build(config, output, Vec::new());
-        doc = resolver.combine(doc, config, output, Vec::new());
-    }
-    resolver.doc = doc;
-    resolver.context = options
-        .context
-        .map(|context| resolver.build(context.clone(), Origin::Context, Vec::new()));
     let resolved = resolver.eval(doc).map_err(InterpError::Cycle)?;
     resolver
         .sink
@@ -123,15 +112,13 @@ pub fn interpolate(doc: Value, options: &InterpolationOptions) -> Result<Value, 
     merge_with_interpolation([doc], &MergeOptions::default(), options)
 }
 
-/// Expression graph and caches. `nodes` is append-only so ids are stable cache keys.
+/// Resolves and caches graph nodes against the output and context roots.
 struct Resolver<'a> {
     env: &'a dyn Env,
     parse_inline: &'a dyn Fn(String) -> Value,
-    shallow: Option<&'a KeyGlobPattern>,
-    nodes: Vec<Node>,
+    graph: Graph<'a>,
     doc: Id,
     context: Option<Id>,
-    merges: HashMap<(Id, Id, Vec<Seg>), Id>,
     shapes: HashMap<Id, Shape>,
     targets: HashMap<Id, Outcome<Id>>,
     /// [`Stack::Shaping`], innermost last.
@@ -164,7 +151,7 @@ impl Resolver<'_> {
     }
 
     fn eval_uncached(&mut self, id: Id) -> Result<Evaluated, Cycle> {
-        Ok(Evaluated::Here(match &self.nodes[id].expr {
+        Ok(Evaluated::Here(match &self.graph.nodes[id].expr {
             Expr::Scalar(scalar) => Ok(scalar.value().clone()),
             Expr::Terminal(value) => Ok(value.clone()),
             Expr::WholeRef(body) => {
@@ -281,7 +268,7 @@ impl Resolver<'_> {
 
     /// Records a problem with the string at node `at`.
     fn report(&mut self, at: Id, kind: ProblemKind) -> Reported {
-        let Node { origin, path, .. } = &self.nodes[at];
+        let Node { origin, path, .. } = &self.graph.nodes[at];
         self.sink.report(Problem {
             origin: *origin,
             path: path.clone(),

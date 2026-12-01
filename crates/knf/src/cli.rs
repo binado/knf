@@ -2,55 +2,17 @@
 
 use std::{ffi::OsString, path::PathBuf};
 
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{CommandFactory, Parser, error::ErrorKind};
 use knf::PathLeaf;
 use knf::glob::KeyGlobPattern;
-use knf_convert::{Emit, InputFormat, Layout};
+use knf_convert::{Emit, InputFormat, Layout, OutputFormat};
 
-// `super`, not `crate`: `knf-py` includes `main.rs` as a module.
 use super::explain::name_the_inline_config_flag;
 
-/// Formats accepted by `--to`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum OutputFormat {
-    Json,
-    Toml,
-    #[cfg(feature = "yaml")]
-    Yaml,
-}
-
-impl From<OutputFormat> for knf_convert::OutputFormat {
-    fn from(format: OutputFormat) -> Self {
-        match format {
-            OutputFormat::Json => Self::Json,
-            OutputFormat::Toml => Self::Toml,
-            #[cfg(feature = "yaml")]
-            OutputFormat::Yaml => Self::Yaml,
-        }
-    }
-}
-
-impl OutputFormat {
-    /// How inline values are parsed when there are no files to say. YAML is
-    /// output-only, so it takes JSON values.
-    pub fn inline_format(self) -> InputFormat {
-        match self {
-            Self::Json => InputFormat::Json,
-            Self::Toml => InputFormat::Toml,
-            #[cfg(feature = "yaml")]
-            Self::Yaml => InputFormat::Json,
-        }
-    }
-
-    /// The format of an `--exec` snapshot, if one can be written in it.
-    fn snapshot_format(self) -> Option<InputFormat> {
-        match self {
-            Self::Json => Some(InputFormat::Json),
-            Self::Toml => Some(InputFormat::Toml),
-            #[cfg(feature = "yaml")]
-            Self::Yaml => None,
-        }
-    }
+fn output_format_parser() -> impl TypedValueParser<Value = OutputFormat> {
+    let names = OutputFormat::ALL.iter().map(|format| format.name());
+    PossibleValuesParser::new(names).map(|name| name.parse().expect("canonical output format name"))
 }
 
 fn to_long_help() -> String {
@@ -148,6 +110,7 @@ separate keys; single-quoted spans are literal.
     #[arg(
         long,
         value_name = "FORMAT",
+        value_parser = output_format_parser(),
         long_help = to_long_help()
     )]
     pub to: Option<OutputFormat>,
@@ -224,16 +187,18 @@ pub struct Exec {
     pub format: Option<InputFormat>,
 }
 
-fn usage_error(kind: ErrorKind, message: &str) -> ! {
-    Cli::command().error(kind, message).exit()
+fn usage_error(kind: ErrorKind, message: &str) -> clap::Error {
+    Cli::command().error(kind, message)
 }
 
 impl Cli {
     /// Splits the child command (everything after the first `--`) off argv when
-    /// `--exec` precedes that `--`, otherwise leaves argv for clap. Exits with a
+    /// `--exec` precedes that `--`, otherwise leaves argv for clap. Returns a
     /// usage error on options that cannot be combined, or if `--exec` has no
     /// command.
-    pub fn parse_command(args: impl IntoIterator<Item = OsString>) -> Invocation {
+    pub fn parse_command(
+        args: impl IntoIterator<Item = OsString>,
+    ) -> Result<Invocation, clap::Error> {
         let mut args: Vec<_> = args.into_iter().collect();
         let delimiter = args.iter().skip(1).position(|arg| arg == "--");
         let end = delimiter.map_or(args.len(), |index| index + 1);
@@ -245,54 +210,54 @@ impl Cli {
             } else {
                 Vec::new()
             };
-        let cli = Self::parse_from(args);
+        let cli = Self::try_parse_from(args)?;
 
         let layout = Layout::pretty(!cli.compact);
-        let to = cli.to.map(|to| {
-            Emit::new(to.into(), layout).unwrap_or_else(|_| {
-                usage_error(
-                    ErrorKind::ArgumentConflict,
-                    "--to yaml cannot be combined with --compact",
-                )
-            })
-        });
-        let exec = cli.exec.then(|| {
-            let format = cli.to.map(|to| {
-                to.snapshot_format().unwrap_or_else(|| {
+        let to = cli
+            .to
+            .map(|to| {
+                Emit::new(to, layout).map_err(|_| {
                     usage_error(
                         ErrorKind::ArgumentConflict,
-                        "--to yaml cannot be combined with --exec",
+                        "--to yaml cannot be combined with --compact",
                     )
                 })
-            });
+            })
+            .transpose()?;
+        let exec = if cli.exec {
+            let format = cli
+                .to
+                .map(|to| {
+                    to.input_format().ok_or_else(|| {
+                        usage_error(
+                            ErrorKind::ArgumentConflict,
+                            "--to yaml cannot be combined with --exec",
+                        )
+                    })
+                })
+                .transpose()?;
             let mut command = command.into_iter();
-            let Some(program) = command.next() else {
+            let program = command.next().ok_or_else(|| {
                 usage_error(
                     ErrorKind::MissingRequiredArgument,
                     "--exec requires -- followed by a command",
                 )
-            };
-            Exec {
+            })?;
+            Some(Exec {
                 program,
                 args: command.collect(),
                 format,
-            }
-        });
-        Invocation { cli, to, exec }
+            })
+        } else {
+            None
+        };
+        Ok(Invocation { cli, to, exec })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn inline_values_follow_the_output_format_where_it_can_be_read() {
-        assert_eq!(OutputFormat::Json.inline_format(), InputFormat::Json);
-        assert_eq!(OutputFormat::Toml.inline_format(), InputFormat::Toml);
-        #[cfg(feature = "yaml")]
-        assert_eq!(OutputFormat::Yaml.inline_format(), InputFormat::Json);
-    }
 
     #[test]
     fn shallow_accepts_one_required_glob() {

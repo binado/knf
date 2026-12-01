@@ -1,24 +1,18 @@
 //! Python bindings for `knf`, published as `pyknf`. The wheel's `knf`
-//! command runs the same `main_from` as `knf-cli`.
+//! command runs the same command line as `knf-cli`.
 
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
-#[path = "../../knf/src/main.rs"]
-mod cli_bin;
-
 use knf::glob::{KeyGlobError, KeyGlobPattern};
 use knf::{
     InterpError, InterpolationOptions, MergeOptions, Seg, Value, merge_configs, render_path,
 };
 use knf_convert::{Configs, InputFormat, LoadError, LoadOptions, ReadError, load_configs};
-use pyo3::PyTypeInfo;
 use pyo3::create_exception;
-use pyo3::exceptions::{
-    PyFileNotFoundError, PyIsADirectoryError, PyOSError, PyPermissionError, PyValueError,
-};
+use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyList, PyString};
 
@@ -29,7 +23,7 @@ create_exception!(
     knf,
     ParseError,
     PyValueError,
-    "A file is not valid JSON or TOML, or is not an object at the top level."
+    "A file is not UTF-8, is not valid JSON or TOML, or has a non-object root."
 );
 
 create_exception!(
@@ -117,11 +111,9 @@ fn deep_merge<'py>(
         .map(str::parse)
         .transpose()
         .map_err(|err: KeyGlobError| PyValueError::new_err(err.to_string()))?;
-    let format = match format {
-        "json" => InputFormat::Json,
-        "toml" => InputFormat::Toml,
-        _ => return Err(PyValueError::new_err("format must be 'json' or 'toml'")),
-    };
+    let format: InputFormat = format
+        .parse()
+        .map_err(|_| PyValueError::new_err("format must be 'json' or 'toml'"))?;
     let opts = MergeOptions { shallow };
     let values = configs
         .iter()
@@ -153,7 +145,7 @@ enum Failure {
 fn load_error(py: Python<'_>, err: LoadError) -> PyErr {
     match &err {
         LoadError::Directory { path, .. } => {
-            os_error::<PyIsADirectoryError>(py, "EISDIR", path, &err)
+            os_error(py, &io::ErrorKind::IsADirectory.into(), path)
         }
         LoadError::NoInputs
         | LoadError::MixedFormats { .. }
@@ -162,17 +154,9 @@ fn load_error(py: Python<'_>, err: LoadError) -> PyErr {
             path,
             source: ReadError::Io(source),
             ..
-        } => match source.kind() {
-            io::ErrorKind::NotFound => os_error::<PyFileNotFoundError>(py, "ENOENT", path, &err),
-            io::ErrorKind::PermissionDenied => {
-                os_error::<PyPermissionError>(py, "EACCES", path, &err)
-            }
-            // `read_to_string` on bytes that are not UTF-8: the content's fault.
-            io::ErrorKind::InvalidData => ParseError::new_err(one_line(&err)),
-            _ => PyOSError::new_err(one_line(&err)),
-        },
+        } => os_error(py, source, path),
         LoadError::File {
-            source: ReadError::Parse(_),
+            source: ReadError::Parse(_) | ReadError::NotUtf8(_),
             ..
         } => ParseError::new_err(one_line(&err)),
     }
@@ -190,33 +174,41 @@ fn one_line(err: &dyn std::error::Error) -> String {
     line
 }
 
-/// Builds `E(errno, strerror, filename)` as `open()` does.
-///
-/// Maps by [`io::ErrorKind`] because Windows raw OS codes are not errnos.
-fn os_error<E: PyTypeInfo>(
-    py: Python<'_>,
-    errno_name: &str,
-    path: &Path,
-    err: &dyn std::error::Error,
-) -> PyErr {
+/// Builds `OSError(errno, strerror, filename)` as `open()` does.
+fn os_error(py: Python<'_>, source: &io::Error, path: &Path) -> PyErr {
     let build = || -> PyResult<PyErr> {
-        let errno = py.import("errno")?.getattr(errno_name)?;
+        #[cfg(unix)]
+        let raw_errno = source.raw_os_error();
+        #[cfg(not(unix))]
+        let raw_errno = None;
+        let errno = match raw_errno {
+            Some(errno) => errno,
+            None => {
+                let name = match source.kind() {
+                    io::ErrorKind::NotFound => "ENOENT",
+                    io::ErrorKind::PermissionDenied => "EACCES",
+                    io::ErrorKind::IsADirectory => "EISDIR",
+                    io::ErrorKind::NotADirectory => "ENOTDIR",
+                    _ => "EIO",
+                };
+                py.import("errno")?.getattr(name)?.extract::<i32>()?
+            }
+        };
         let strerror = py.import("os")?.call_method1("strerror", (&errno,))?;
         // An `OsString` becomes a `str` as `os.fsdecode` would, keeping bytes
         // that are not UTF-8.
         let filename = path.as_os_str().to_owned();
-        Ok(PyErr::new::<E, _>((
-            errno.unbind(),
-            strerror.unbind(),
-            filename,
-        )))
+        let instance = py
+            .get_type::<PyOSError>()
+            .call1((errno, strerror, filename))?;
+        Ok(PyErr::from_value(instance))
     };
-    build().unwrap_or_else(|_| PyOSError::new_err(one_line(err)))
+    build().unwrap_or_else(|err| err)
 }
 
-/// Runs the `knf` command line with `sys.argv` and exits.
+/// Runs the `knf` command line with `sys.argv` and returns its exit status.
 #[pyfunction]
-fn cli(py: Python<'_>) -> PyResult<()> {
+fn cli(py: Python<'_>) -> PyResult<i32> {
     let sys_argv = py.import("sys")?.getattr("argv")?;
     // Python decodes Unix argv with surrogateescape. Extracting it as Rust
     // Strings rejects filenames containing bytes that are not valid UTF-8.
@@ -233,8 +225,7 @@ fn cli(py: Python<'_>) -> PyResult<()> {
     };
     #[cfg(not(unix))]
     let argv: Vec<String> = sys_argv.extract()?;
-    cli_bin::main_from(argv);
-    Ok(())
+    Ok(knf_cli::run_from(argv))
 }
 
 #[pymodule]
@@ -242,6 +233,7 @@ fn _knf(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load, m)?)?;
     m.add_function(wrap_pyfunction!(deep_merge, m)?)?;
     m.add_function(wrap_pyfunction!(writer::dumps, m)?)?;
+    m.add_function(wrap_pyfunction!(writer::infer_output_format, m)?)?;
     m.add_function(wrap_pyfunction!(cli, m)?)?;
     m.add("ParseError", m.py().get_type::<ParseError>())?;
     m.add(
