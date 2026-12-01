@@ -1,8 +1,10 @@
 """File-backed interpolation contexts across both native formats."""
 
 import datetime
+import errno
 import json
 import math
+import os
 
 import pytest
 
@@ -87,11 +89,26 @@ def test_context_file_errors_keep_exception_type_and_filename(tmp_path):
     with pytest.raises(FileNotFoundError) as info:
         load([], interpolate=True, context=missing)
     assert info.value.filename == str(missing)
+    assert info.value.errno == errno.ENOENT
+    assert info.value.strerror == os.strerror(errno.ENOENT)
     directory = tmp_path / "directory.json"
     directory.mkdir()
     with pytest.raises(IsADirectoryError) as info:
         load([], interpolate=True, context=directory)
     assert info.value.filename == str(directory)
+    assert info.value.errno == errno.EISDIR
+    assert info.value.strerror == os.strerror(errno.EISDIR)
+
+
+@pytest.mark.parametrize("as_context", [False, True])
+def test_invalid_utf8_is_a_parse_error(tmp_path, as_context):
+    path = tmp_path / "invalid.json"
+    path.write_bytes(b'{"key":"\xff"}')
+    with pytest.raises(ParseError, match=r"loading .*invalid\.json.*valid UTF-8"):
+        if as_context:
+            load([], interpolate=True, context=path)
+        else:
+            load([path])
 
 
 @pytest.mark.parametrize("text, message", [("{", "invalid JSON"), ("[]", "expected an object")])

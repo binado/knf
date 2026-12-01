@@ -2,10 +2,12 @@ import os
 from collections.abc import Sequence
 from typing import Any, Literal, Optional, TextIO, Union
 
+_OutputFormat = Literal["json", "toml", "yaml"]
+
 def dumps(
     data: dict[str, Any],
     *,
-    format: Literal["json", "toml", "yaml"],
+    format: _OutputFormat,
     pretty: bool = True,
 ) -> str:
     """Serialize a dict as JSON, TOML, or YAML with a trailing newline.
@@ -27,7 +29,7 @@ def dump(
     data: dict[str, Any],
     target: Union[str, os.PathLike[str], TextIO],
     *,
-    format: Optional[Literal["json", "toml", "yaml"]] = None,
+    format: Optional[_OutputFormat] = None,
     pretty: bool = True,
 ) -> None:
     """Serialize with dumps before writing to a UTF-8 path or text stream.
@@ -88,7 +90,7 @@ def deep_merge(
     """
 
 class ParseError(ValueError):
-    """A file is not valid JSON or TOML, or is not an object at the top level."""
+    """A file is not UTF-8, is not valid JSON or TOML, or has a non-object root."""
 
 class InterpolationError(ValueError):
     """A configuration reference cannot be resolved."""
@@ -114,7 +116,7 @@ def load(
     Raises:
         FileNotFoundError, PermissionError, IsADirectoryError: As ``open()``
             would, with ``.filename`` set.
-        ParseError: A file is not a valid JSON or TOML document.
+        ParseError: A file is not a valid UTF-8 JSON or TOML document.
         TypeError: Context is not a filepath.
         InterpolationError: A reference is invalid, unresolved, or cyclic.
         ValueError: Invalid glob, unknown extension, mixed formats, invalid

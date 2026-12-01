@@ -24,6 +24,9 @@ cargo add knf-core knf-convert         # Rust libraries
 Rust: `knf_convert::load_configs`, then `knf::merge_configs`, then
 `Emit::emit`; see the [example](crates/knf-convert/examples/toml_to_json.rs).
 
+To embed the CLI, call `knf_cli::run_from(args)` with the program name as the
+first argument. It returns the command's exit status.
+
 ## Usage
 
 ```bash
@@ -192,10 +195,10 @@ text = dumps(config, format="toml")
 dump(config, "merged.toml")
 ```
 
-`load` returns a `dict` and follows the same rules as the CLI. Invalid input
-raises `knf.ParseError` or `knf.InterpolationError` (both `ValueError`s); I/O
-failures raise the usual `OSError` subclasses. TOML datetimes become `datetime`
-objects.
+`load` returns a `dict` and follows the same rules as the CLI. Invalid UTF-8
+or invalid documents raise `knf.ParseError`. Invalid references raise
+`knf.InterpolationError`. I/O failures raise the usual `OSError` subclasses.
+TOML datetimes become `datetime` objects.
 
 Scripts launched with `--exec` can call `knf.config()` for the resolved
 configuration, read fresh on each call. It raises `RuntimeError` outside `--exec`.

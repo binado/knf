@@ -24,6 +24,7 @@ from ._knf import (
     ParseError,
     deep_merge,
     dumps,
+    infer_output_format as _infer_output_format,
     load,
 )
 
@@ -37,10 +38,7 @@ def dump(data, target, *, format=None, pretty=True):
     if isinstance(target, (str, _os.PathLike)):
         path = _os.fspath(target)
         if format is None:
-            suffix = _os.path.splitext(path)[1].lower()
-            if suffix not in (".json", ".toml", ".yaml", ".yml"):
-                raise ValueError("cannot infer format from path; pass format explicitly")
-            format = "yaml" if suffix == ".yml" else suffix[1:]
+            format = _infer_output_format(path)
         text = dumps(data, format=format, pretty=pretty)
         with open(path, "w", encoding="utf-8") as fp:
             fp.write(text)

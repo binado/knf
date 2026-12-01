@@ -16,6 +16,8 @@ use knf::{Seg, Value, render_path};
 use serde::ser::{self, Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::Value as Json;
 use std::cell::Cell;
+use std::path::Path;
+use std::str::FromStr;
 use toml::Value as Toml;
 
 /// A value that cannot be converted under the requested policy.
@@ -93,7 +95,7 @@ pub enum EmitError {
     #[error(transparent)]
     Conversion(#[from] ConversionError),
     /// The serializer failed.
-    #[error("emitting {}", format.name())]
+    #[error("emitting {}", format.name().to_ascii_uppercase())]
     Serialize {
         /// The format being written.
         format: OutputFormat,
@@ -151,6 +153,24 @@ pub enum OutputFormat {
     #[cfg(feature = "yaml")]
     Yaml,
 }
+
+/// A format name is unrecognized or unavailable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("unknown format")]
+pub struct UnknownFormat;
+
+impl FromStr for OutputFormat {
+    type Err = UnknownFormat;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|format| format.name() == name)
+            .ok_or(UnknownFormat)
+    }
+}
+
 impl From<InputFormat> for OutputFormat {
     fn from(format: InputFormat) -> Self {
         match format {
@@ -255,12 +275,45 @@ impl Emit {
 }
 
 impl OutputFormat {
-    fn name(self) -> &'static str {
+    /// All supported output formats.
+    pub const ALL: &'static [Self] = &[
+        Self::Json,
+        Self::Toml,
+        #[cfg(feature = "yaml")]
+        Self::Yaml,
+    ];
+
+    /// The canonical, case-sensitive name of this format.
+    pub const fn name(self) -> &'static str {
         match self {
-            Self::Json => "JSON",
-            Self::Toml => "TOML",
+            Self::Json => InputFormat::Json.extension(),
+            Self::Toml => InputFormat::Toml.extension(),
             #[cfg(feature = "yaml")]
-            Self::Yaml => "YAML",
+            Self::Yaml => "yaml",
+        }
+    }
+
+    /// Infer an output format from a case-insensitive file extension.
+    /// YAML also accepts the `.yml` suffix when enabled.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?;
+        #[cfg(feature = "yaml")]
+        if extension.eq_ignore_ascii_case("yml") {
+            return Some(Self::Yaml);
+        }
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|format| format.name().eq_ignore_ascii_case(extension))
+    }
+
+    /// The corresponding input format, if this format can be read.
+    pub const fn input_format(self) -> Option<InputFormat> {
+        match self {
+            Self::Json => Some(InputFormat::Json),
+            Self::Toml => Some(InputFormat::Toml),
+            #[cfg(feature = "yaml")]
+            Self::Yaml => None,
         }
     }
 
@@ -290,22 +343,37 @@ impl OutputFormat {
                 ),
                 fallback: Fallback::Datetime(dt),
             },
-            (Self::Toml, Value::Null) => {
-                Repr::Rejected(Limit::of_type("TOML cannot represent null"))
-            }
+            (Self::Toml, Value::Null) => Repr::Omit {
+                field: Limit::of_type("TOML cannot represent null object fields"),
+                elsewhere: Limit::of_type("TOML cannot represent null"),
+            },
             (Self::Toml, Value::Unsigned(u)) => Repr::Lossy {
                 limit: Limit::of_range("integer exceeds TOML's signed 64-bit range"),
                 fallback: Fallback::Float(u.get() as f64),
             },
-            _ => Repr::Native,
+            (Self::Json, Value::Null | Value::Unsigned(_) | Value::Float(_))
+            | (Self::Toml, Value::Float(_) | Value::Datetime(_))
+            | (
+                Self::Json | Self::Toml,
+                Value::Bool(_)
+                | Value::Integer(_)
+                | Value::String(_)
+                | Value::Array(_)
+                | Value::Object(_),
+            ) => Repr::Native,
+            #[cfg(feature = "yaml")]
+            (
+                Self::Yaml,
+                Value::Null
+                | Value::Bool(_)
+                | Value::Integer(_)
+                | Value::Unsigned(_)
+                | Value::Float(_)
+                | Value::String(_)
+                | Value::Array(_)
+                | Value::Object(_),
+            ) => Repr::Native,
         }
-    }
-
-    /// Why this format drops an object field under [`Policy::Lossy`], or
-    /// `None` to keep it.
-    fn omits_field(self, value: &Value) -> Option<Limit> {
-        (self == Self::Toml && matches!(value, Value::Null))
-            .then_some(Limit::of_type("TOML cannot represent null object fields"))
     }
 }
 
@@ -353,8 +421,8 @@ enum Repr<'a> {
         limit: Limit,
         fallback: Fallback<'a>,
     },
-    /// Rejected under either policy.
-    Rejected(Limit),
+    /// Dropped from an object under [`Policy::Lossy`].
+    Omit { field: Limit, elsewhere: Limit },
 }
 
 /// The replacement written for a lossy value.
@@ -452,7 +520,7 @@ impl Serialize for Node<'_, '_> {
                 self.allow_loss(limit)?;
                 return fallback.serialize(serializer);
             }
-            Repr::Rejected(limit) => return Err(self.fail(limit)),
+            Repr::Omit { elsewhere, .. } => return Err(self.fail(elsewhere)),
         }
         match self.value {
             Value::Null => serializer.serialize_unit(),
@@ -472,14 +540,15 @@ impl Serialize for Node<'_, '_> {
             Value::Object(fields) => {
                 let kept = fields
                     .values()
-                    .filter(|value| format.omits_field(value).is_none())
+                    .filter(|value| !matches!(format.represent(value), Repr::Omit { .. }))
                     .count();
                 let mut map = serializer.serialize_map(Some(kept))?;
                 for (key, value) in fields {
                     let child = self.child(Step::Key(key), value);
-                    match format.omits_field(value) {
-                        Some(limit) => child.allow_loss(limit)?,
-                        None => map.serialize_entry(key, &child)?,
+                    if let Repr::Omit { field, .. } = format.represent(value) {
+                        child.allow_loss(field)?;
+                    } else {
+                        map.serialize_entry(key, &child)?;
                     }
                 }
                 map.end()

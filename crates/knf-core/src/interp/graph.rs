@@ -1,10 +1,12 @@
 //! Configs as an expression graph. A merge whose operands may be references is
 //! decided on demand, against the final document.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use indexmap::IndexMap;
 
+use crate::glob::KeyGlobPattern;
 use crate::merge::shallow_at;
 use crate::{Seg, Value};
 
@@ -159,8 +161,34 @@ enum Hint {
     Unknown,
 }
 
-impl Resolver<'_> {
-    pub(super) fn add(&mut self, expr: Expr, origin: Origin, path: Vec<Seg>) -> Id {
+/// Builds the initial graph and appends derived nodes as resolution proceeds.
+pub(super) struct Graph<'a> {
+    shallow: Option<&'a KeyGlobPattern>,
+    pub nodes: Vec<Node>,
+    merges: HashMap<(Id, Id, Vec<Seg>), Id>,
+}
+
+impl<'a> Graph<'a> {
+    pub(super) fn from_configs(
+        configs: impl IntoIterator<Item = Value>,
+        shallow: Option<&'a KeyGlobPattern>,
+        context: Option<&Value>,
+    ) -> (Self, Id, Option<Id>) {
+        let mut graph = Self {
+            shallow,
+            nodes: Vec::new(),
+            merges: HashMap::new(),
+        };
+        let mut doc = graph.add(Expr::Object(Object::new()), Origin::Output, Vec::new());
+        for config in configs {
+            let config = graph.build(config, Origin::Output, Vec::new());
+            doc = graph.combine(doc, config, Origin::Output, Vec::new());
+        }
+        let context = context.map(|value| graph.build(value.clone(), Origin::Context, Vec::new()));
+        (graph, doc, context)
+    }
+
+    fn add(&mut self, expr: Expr, origin: Origin, path: Vec<Seg>) -> Id {
         self.nodes.push(Node { expr, origin, path });
         self.nodes.len() - 1
     }
@@ -172,7 +200,7 @@ impl Resolver<'_> {
     }
 
     /// Converts a config value into nodes, parsing each string once.
-    pub(super) fn build(&mut self, value: Value, origin: Origin, path: Vec<Seg>) -> Id {
+    fn build(&mut self, value: Value, origin: Origin, path: Vec<Seg>) -> Id {
         let expr = match value {
             Value::String(text) => string_expr(&text),
             value => match Scalar::try_from(value) {
@@ -215,7 +243,7 @@ impl Resolver<'_> {
 
     /// Merges `over` onto `base` at `dest`, deciding now whenever a kind is
     /// known. A replaced operand is never resolved.
-    pub(super) fn combine(&mut self, base: Id, over: Id, origin: Origin, dest: Vec<Seg>) -> Id {
+    fn combine(&mut self, base: Id, over: Id, origin: Origin, dest: Vec<Seg>) -> Id {
         if shallow_at(self.shallow, &dest)
             || self.hint(over) == Hint::Other
             || self.hint(base) == Hint::Other
@@ -230,7 +258,9 @@ impl Resolver<'_> {
         self.merges.insert(key, id);
         id
     }
+}
 
+impl Resolver<'_> {
     /// Runs `f` with `id` on `stack`, or reports the cycle if it is already there.
     pub(super) fn within<T>(
         &mut self,
@@ -243,7 +273,7 @@ impl Resolver<'_> {
             let chain = hops
                 .into_iter()
                 .chain([id])
-                .map(|seen| self.nodes[seen].path.clone())
+                .map(|seen| self.graph.nodes[seen].path.clone())
                 .collect();
             return Err(Cycle::new(chain));
         }
@@ -276,8 +306,8 @@ impl Resolver<'_> {
             };
             Ok(resolver.env_value(name, &body, id).map(|found| {
                 let value = (resolver.parse_inline)(found);
-                let (origin, path) = resolver.site(id);
-                resolver.add(Expr::Terminal(value), origin, path)
+                let (origin, path) = resolver.graph.site(id);
+                resolver.graph.add(Expr::Terminal(value), origin, path)
             }))
         })?;
         self.targets.insert(id, target);
@@ -288,7 +318,7 @@ impl Resolver<'_> {
         if let Some(shape) = self.shapes.get(&id) {
             return Ok(shape.clone());
         }
-        let shape = match &self.nodes[id].expr {
+        let shape = match &self.graph.nodes[id].expr {
             Expr::Scalar(_) | Expr::Template(_) => Shape::Scalar,
             Expr::WholeRef(body) => {
                 let body = body.clone();
@@ -315,8 +345,11 @@ impl Resolver<'_> {
     }
 
     fn terminal_shape(&mut self, id: Id, value: Value) -> Shape {
-        let (origin, path) = self.site(id);
-        let mut terminal = |item, seg| self.add(Expr::Terminal(item), origin, child(&path, seg));
+        let (origin, path) = self.graph.site(id);
+        let mut terminal = |item, seg| {
+            self.graph
+                .add(Expr::Terminal(item), origin, child(&path, seg))
+        };
         match value {
             Value::Array(items) => Shape::Array(
                 items
@@ -346,7 +379,7 @@ impl Resolver<'_> {
         let Shape::Object(base_fields) = self.shape(base)? else {
             return Ok(over_shape);
         };
-        let (origin, path) = self.site(id);
+        let (origin, path) = self.graph.site(id);
         let over_fields = Object::clone(over_fields);
         let fields = self.overlay(Rc::unwrap_or_clone(base_fields), over_fields, origin, &path);
         Ok(Shape::Object(Rc::new(fields)))
@@ -355,7 +388,9 @@ impl Resolver<'_> {
     fn overlay(&mut self, mut base: Object, over: Object, origin: Origin, dest: &[Seg]) -> Object {
         for (key, value) in over {
             if let Some(slot) = base.get_mut(&key) {
-                *slot = self.combine(*slot, value, origin, child(dest, Seg::Key(key)));
+                *slot = self
+                    .graph
+                    .combine(*slot, value, origin, child(dest, Seg::Key(key)));
             } else {
                 base.insert(key, value);
             }
@@ -399,10 +434,10 @@ impl Resolver<'_> {
     /// While its structure is being decided, a node exposes only the children
     /// written locally; anything else is absent from the output.
     fn explicit(&self, id: Id, seg: &Seg) -> Option<Id> {
-        match (&self.nodes[id].expr, seg) {
+        match (&self.graph.nodes[id].expr, seg) {
             (Expr::Object(fields), Seg::Key(key)) => fields.get(key).copied(),
             (&Expr::Merge { base, over }, _) => self.explicit(over, seg).or_else(|| {
-                matches!(self.nodes[over].expr, Expr::Object(_))
+                matches!(self.graph.nodes[over].expr, Expr::Object(_))
                     .then(|| self.explicit(base, seg))
                     .flatten()
             }),

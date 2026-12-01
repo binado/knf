@@ -6,6 +6,35 @@ import sysconfig
 
 import knf
 import pytest
+from knf import _knf
+
+
+def test_embedded_cli_returns_to_python(monkeypatch, tmp_path, capfd):
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["knf", *args])
+        status = _knf.cli()
+        captured = capfd.readouterr()
+        return status, captured.out, captured.err
+
+    status, out, err = run("--help")
+    assert (status, err) == (0, "")
+    assert "Usage:" in out
+
+    status, out, err = run("--unknown-option")
+    assert (status, out) == (2, "")
+    assert "--unknown-option" in err
+
+    status, out, err = run("--exec")
+    assert (status, out) == (2, "")
+    assert "--exec requires -- followed by a command" in err
+
+    status, out, err = run(str(tmp_path / "missing.json"))
+    assert (status, out) == (1, "")
+    assert "missing.json" in err
+
+    assert run("--to", "json", "--exec", "--", sys.executable, "-c", "raise SystemExit(23)") == (
+        23, "", ""
+    )
 
 
 def test_config_outside_exec_raises_runtime_error(monkeypatch):

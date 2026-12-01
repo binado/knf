@@ -134,6 +134,15 @@ fn load_reports_read_and_parse_failures() {
 }
 
 #[test]
+fn load_reports_invalid_utf8_separately_from_read_and_parse_errors() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("invalid.json");
+    std::fs::write(&path, b"{\"key\":\"\xff\"}").unwrap();
+    let error = InputFormat::Json.load(&path).unwrap_err();
+    assert!(matches!(error, ReadError::NotUtf8(source) if source.valid_up_to() == 8));
+}
+
+#[test]
 fn resolve_format_checks_extensions_before_reading() {
     let none: [&str; 0] = [];
     assert!(matches!(

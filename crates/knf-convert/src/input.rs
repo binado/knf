@@ -1,6 +1,8 @@
 use knf::{Value, ValueKind};
 use std::path::{Path, PathBuf};
-use std::{fmt, io};
+use std::{fmt, io, str::FromStr};
+
+use crate::{OutputFormat, UnknownFormat};
 
 /// Supported configuration formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +14,16 @@ pub enum InputFormat {
 impl fmt::Display for InputFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.extension())
+    }
+}
+
+impl FromStr for InputFormat {
+    type Err = UnknownFormat;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        name.parse::<OutputFormat>()?
+            .input_format()
+            .ok_or(UnknownFormat)
     }
 }
 
@@ -34,9 +46,9 @@ pub enum LoadError {
     #[error(
         "`{}` is {} but `{}` is {}; configs must use one format",
         conflict.display(),
-        conflict_format.name(),
+        conflict_format.extension().to_ascii_uppercase(),
         first.display(),
-        first_format.name()
+        first_format.extension().to_ascii_uppercase()
     )]
     MixedFormats {
         /// The first path, which set the expected format.
@@ -75,9 +87,12 @@ pub enum LoadError {
 /// Why one file could not be turned into a document.
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
-    /// The file could not be read, including when it is not UTF-8.
+    /// The file could not be read.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// The file was readable but its contents were not UTF-8.
+    #[error("stream did not contain valid UTF-8")]
+    NotUtf8(#[from] std::str::Utf8Error),
     /// The contents are not a valid document.
     #[error(transparent)]
     Parse(#[from] ParseError),
@@ -193,35 +208,22 @@ pub fn load_configs<P: AsRef<Path>>(
 impl InputFormat {
     /// Infers a format from a file extension, case-insensitively.
     pub fn from_path(path: &Path) -> Option<Self> {
-        let ext = path.extension()?.to_str()?;
-        if ext.eq_ignore_ascii_case("json") {
-            Some(Self::Json)
-        } else if ext.eq_ignore_ascii_case("toml") {
-            Some(Self::Toml)
-        } else {
-            None
-        }
+        OutputFormat::from_path(path)?.input_format()
     }
 
     /// The canonical file extension for this format.
-    pub fn extension(self) -> &'static str {
+    pub const fn extension(self) -> &'static str {
         match self {
             Self::Json => "json",
             Self::Toml => "toml",
         }
     }
 
-    fn name(self) -> &'static str {
-        match self {
-            Self::Json => "JSON",
-            Self::Toml => "TOML",
-        }
-    }
-
     /// Read one document. The error does not repeat `path`.
     pub fn load(self, path: &Path) -> Result<Value, ReadError> {
-        let text = std::fs::read_to_string(path)?;
-        Ok(self.parse_document(&text)?)
+        let bytes = std::fs::read(path)?;
+        let text = std::str::from_utf8(&bytes)?;
+        Ok(self.parse_document(text)?)
     }
 
     /// Parse a configuration document with an object root.
