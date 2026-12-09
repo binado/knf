@@ -43,6 +43,11 @@ unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# `# Errors` on every public `Result` is a documentation pass.
+missing_errors_doc = "allow"
+# `#[must_use]` on returned values is a public-API decision.
+must_use_candidate = "allow"
 
 [profile.release]
 lto = "thin"

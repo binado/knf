@@ -77,7 +77,7 @@ fn load<'py>(
             merge_configs(values, &opts, interpolation).map_err(Failure::Interpolate)
         })
         .map_err(|failure| match failure {
-            Failure::Load(err) => load_error(py, err),
+            Failure::Load(err) => load_error(py, &err),
             Failure::Interpolate(err) => InterpolationError::new_err(err.to_string()),
         })?;
     value_to_py(py, merged, &mut Vec::new())
@@ -96,6 +96,7 @@ fn load<'py>(
 /// or environment-supplied `${...}` text would be resolved again.
 #[pyfunction]
 #[pyo3(signature = (*configs, interpolate = false, shallow = None, context = None, format = "json"))]
+#[allow(clippy::needless_pass_by_value)] // pyo3 extracts owned `Bound` arguments
 fn deep_merge<'py>(
     py: Python<'py>,
     configs: Vec<Bound<'py, PyDict>>,
@@ -142,8 +143,8 @@ enum Failure {
 
 /// Maps a load failure to the exception Python itself would raise: an
 /// `OSError` subclass, `ValueError`, or [`ParseError`].
-fn load_error(py: Python<'_>, err: LoadError) -> PyErr {
-    match &err {
+fn load_error(py: Python<'_>, err: &LoadError) -> PyErr {
+    match err {
         LoadError::Directory { path, .. } => {
             os_error(py, &io::ErrorKind::IsADirectory.into(), path)
         }
@@ -158,7 +159,7 @@ fn load_error(py: Python<'_>, err: LoadError) -> PyErr {
         LoadError::File {
             source: ReadError::Parse(_) | ReadError::NotUtf8(_),
             ..
-        } => ParseError::new_err(one_line(&err)),
+        } => ParseError::new_err(one_line(err)),
     }
 }
 
@@ -181,18 +182,17 @@ fn os_error(py: Python<'_>, source: &io::Error, path: &Path) -> PyErr {
         let raw_errno = source.raw_os_error();
         #[cfg(not(unix))]
         let raw_errno = None;
-        let errno = match raw_errno {
-            Some(errno) => errno,
-            None => {
-                let name = match source.kind() {
-                    io::ErrorKind::NotFound => "ENOENT",
-                    io::ErrorKind::PermissionDenied => "EACCES",
-                    io::ErrorKind::IsADirectory => "EISDIR",
-                    io::ErrorKind::NotADirectory => "ENOTDIR",
-                    _ => "EIO",
-                };
-                py.import("errno")?.getattr(name)?.extract::<i32>()?
-            }
+        let errno = if let Some(errno) = raw_errno {
+            errno
+        } else {
+            let name = match source.kind() {
+                io::ErrorKind::NotFound => "ENOENT",
+                io::ErrorKind::PermissionDenied => "EACCES",
+                io::ErrorKind::IsADirectory => "EISDIR",
+                io::ErrorKind::NotADirectory => "ENOTDIR",
+                _ => "EIO",
+            };
+            py.import("errno")?.getattr(name)?.extract::<i32>()?
         };
         let strerror = py.import("os")?.call_method1("strerror", (&errno,))?;
         // An `OsString` becomes a `str` as `os.fsdecode` would, keeping bytes
@@ -228,6 +228,7 @@ fn cli(py: Python<'_>) -> PyResult<i32> {
     Ok(knf_cli::run_from(argv))
 }
 
+#[allow(clippy::used_underscore_items)] // the extension module is `knf._knf`
 #[pymodule]
 fn _knf(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load, m)?)?;

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use indexmap::IndexMap;
 use knf::Value;
 use knf_convert::{InputFormat, LoadError, ReadError, Role, resolve_format};
 use tempfile::TempDir;
@@ -108,7 +109,7 @@ fn documents_must_have_an_object_root() {
     assert!(InputFormat::Json.parse_document("").is_err());
     assert_eq!(
         InputFormat::Toml.parse_document("").unwrap(),
-        Value::Object(Default::default())
+        Value::Object(IndexMap::default())
     );
 }
 

@@ -71,7 +71,7 @@ fn toml_round_trip_preserves_order_datetime_precision_and_float_kinds() {
         .map(|v| v.as_float().unwrap())
         .collect();
     assert_eq!(floats[0].to_bits(), (-0.0_f64).to_bits());
-    assert_eq!(floats[1], 1.0);
+    assert_eq!(floats[1].to_bits(), 1.0_f64.to_bits());
     assert!(floats[2].is_nan());
     assert_eq!(floats[3..], [f64::INFINITY, f64::NEG_INFINITY]);
 }

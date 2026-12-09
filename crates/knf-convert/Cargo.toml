@@ -19,6 +19,7 @@ toml.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
+indexmap.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -1,5 +1,6 @@
 //! Table-driven merge tests. Adding a case is one line in `CASES`.
 
+use indexmap::IndexMap;
 use knf::Value;
 use knf::{MergeOptions, merge};
 use knf_convert::InputFormat;
@@ -138,7 +139,7 @@ fn table() {
 fn merge_into_matches_merge() {
     for case in CASES {
         let opts = options(case);
-        let mut acc = Value::Object(Default::default());
+        let mut acc = Value::Object(IndexMap::default());
         for config in case.configs {
             knf::merge_into(&mut acc, ir(config), &opts);
         }

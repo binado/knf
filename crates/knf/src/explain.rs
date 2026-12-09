@@ -1,5 +1,6 @@
 //! Adds CLI flag `help:` lines to library errors.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::anyhow;
@@ -49,12 +50,13 @@ pub fn name_the_inline_config_flag(err: PathError) -> String {
 /// Adds `--interpolate` help to interpolation errors.
 ///
 /// `context` is the `--with` path when one was supplied.
+#[allow(clippy::needless_pass_by_value)] // owned `InterpError` is the public signature
 pub fn explain_interp(err: InterpError, context: Option<&Path>) -> anyhow::Error {
     let has_context = context.is_some();
     let mut help = String::new();
     match &err {
         InterpError::Cycle(_) => {
-            help.push_str("\nhelp: a reference may not resolve, directly or indirectly, to itself")
+            help.push_str("\nhelp: a reference may not resolve, directly or indirectly, to itself");
         }
         InterpError::Problems(problems) => {
             // One help line per kind present, then the opt-out hint.
@@ -85,10 +87,7 @@ pub fn explain_interp(err: InterpError, context: Option<&Path>) -> anyhow::Error
             if let Some(path) = context
                 && problems.iter().any(|p| p.origin == Origin::Context)
             {
-                help.push_str(&format!(
-                    "\nhelp: (context) paths are in `{}`",
-                    path.display()
-                ));
+                let _ = write!(help, "\nhelp: (context) paths are in `{}`", path.display());
             }
             if syntax || unresolved {
                 if has_context {

@@ -36,6 +36,7 @@ pub(super) fn dumps(data: &Bound<'_, PyDict>, format: &str, pretty: bool) -> PyR
         })
 }
 #[pyfunction]
+#[allow(clippy::needless_pass_by_value)] // pyo3 extracts an owned path
 pub(super) fn infer_output_format(path: PathBuf) -> PyResult<&'static str> {
     OutputFormat::from_path(&path)
         .map(OutputFormat::name)

@@ -69,6 +69,7 @@ Objects merge recursively; arrays, scalars and null replace wholesale.
   knf defaults.toml -c server.port=8080
   knf base.toml -c seed=42 --exec -- python fit.py --replicate 2"
 )]
+#[allow(clippy::struct_excessive_bools)] // each bool is an independent flag
 pub struct Cli {
     /// Files to merge, left to right; the extension selects JSON or TOML
     #[arg(value_name = "FILE")]
@@ -155,7 +156,7 @@ containers keep their own children. The context uses the same format as inputs.
     #[arg(long)]
     pub compact: bool,
 
-    /// Run a command after -- with the merged file in KNF_CONFIG_PATH
+    /// Run a command after -- with the merged file in `KNF_CONFIG_PATH`
     #[arg(
         long,
         conflicts_with = "dry_run",

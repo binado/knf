@@ -1,5 +1,7 @@
 //! Layered configuration merge.
 
+use indexmap::IndexMap;
+
 use crate::glob::KeyGlobPattern;
 use crate::{InterpError, InterpolationOptions, Seg, Value, merge_with_interpolation};
 
@@ -31,6 +33,7 @@ pub struct MergeOptions {
 
 impl MergeOptions {
     /// Top-level keys only: a later config's value replaces the earlier one whole.
+    #[allow(clippy::missing_panics_doc)] // `"*"` is a fixed pattern, not a caller input
     pub fn shallow_root() -> Self {
         Self {
             shallow: Some("*".parse().expect("valid root selector")),
@@ -57,7 +60,7 @@ pub fn merge_into(base: &mut Value, over: Value, opts: &MergeOptions) {
 ///   right-assoc -> {a:{b:1,c:2}}
 /// ```
 pub fn merge(configs: impl IntoIterator<Item = Value>, opts: &MergeOptions) -> Value {
-    let mut acc = Value::Object(Default::default());
+    let mut acc = Value::Object(IndexMap::default());
     let mut path = Vec::new();
     for config in configs {
         merge_at(&mut acc, config, opts, &mut path);
