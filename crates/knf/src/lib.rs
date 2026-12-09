@@ -134,6 +134,8 @@ fn run_child(exec: &Exec, text: &str, format: InputFormat) -> anyhow::Result<i32
         .context("writing configuration snapshot")?;
     let path = absolute(snapshot.path()).context("resolving configuration snapshot path")?;
     RUNNING_CHILDREN.fetch_add(1, Ordering::SeqCst);
+    // `Debug` quotes and escapes the program path in the error text.
+    #[allow(clippy::unnecessary_debug_formatting)]
     let status = Command::new(program)
         .args(args)
         .env("KNF_CONFIG_PATH", path)

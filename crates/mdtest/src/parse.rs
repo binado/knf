@@ -228,6 +228,7 @@ fn is_assignment(token: &str) -> bool {
 }
 
 /// Parses a fixture file into runnable tests.
+#[allow(clippy::too_many_lines)] // one pass over the fixture; splitting hides the state
 pub(crate) fn parse(file_name: &str, text: &str, program: &str) -> Result<Vec<Test>, ParseError> {
     let lines = Lines::new(text);
     let mut stack: Vec<Section> = Vec::new();
@@ -411,15 +412,15 @@ mod tests {
         let text = "# A\n\n## B\n\n`x/a.toml`:\n\n```toml\nk = 1\n```\n\n```console\n$ FOO='a b' knf x/a.toml -i\n? 1\n```\n\n`stderr`:\n\n```text\nboom\n```\n";
         let tests = parse("t.md", text, "knf").unwrap();
         assert_eq!(tests.len(), 1);
-        let test = &tests[0];
-        assert_eq!(test.name, "t.md - A - B");
-        assert_eq!(test.files[0].path, "x/a.toml");
-        assert_eq!(test.files[0].contents, "k = 1\n");
-        assert_eq!(test.invocation.env, [("FOO".into(), "a b".into())]);
-        assert_eq!(test.invocation.args, ["x/a.toml", "-i"]);
-        assert_eq!(test.invocation.exit_code, 1);
-        assert!(test.stdout.is_none());
-        let stderr = test.stderr.as_ref().unwrap();
+        let fixture = &tests[0];
+        assert_eq!(fixture.name, "t.md - A - B");
+        assert_eq!(fixture.files[0].path, "x/a.toml");
+        assert_eq!(fixture.files[0].contents, "k = 1\n");
+        assert_eq!(fixture.invocation.env, [("FOO".into(), "a b".into())]);
+        assert_eq!(fixture.invocation.args, ["x/a.toml", "-i"]);
+        assert_eq!(fixture.invocation.exit_code, 1);
+        assert!(fixture.stdout.is_none());
+        let stderr = fixture.stderr.as_ref().unwrap();
         assert_eq!(stderr.body, "boom\n");
         assert_eq!(&text[stderr.body_range.clone()], "boom\n");
     }

@@ -1,6 +1,6 @@
 //! Document paths ([`Seg`], [`RefPath`]) and path rendering.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::str::FromStr;
 
 /// Why a path expression was rejected.
@@ -65,7 +65,9 @@ pub fn render_path(path: &[Seg]) -> String {
                 }
                 out.push_str(k);
             }
-            Seg::Index(i) => out.push_str(&format!("[{i}]")),
+            Seg::Index(i) => {
+                let _ = write!(out, "[{i}]");
+            }
         }
     }
     out
@@ -88,7 +90,9 @@ fn push_quoted(out: &mut String, key: &str) {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
             c => out.push(c),
         }
     }
@@ -192,7 +196,7 @@ fn check_keys(keys: &[String]) -> Result<(), RefPathError> {
     if keys.is_empty() {
         return Err(RefPathError::EmptyPath);
     }
-    if keys.iter().any(|k| k.is_empty()) {
+    if keys.iter().any(String::is_empty) {
         return Err(RefPathError::EmptySegment {
             path: keys.join("."),
         });
@@ -346,11 +350,13 @@ mod tests {
             RefPathError::EmptyPath
         );
         assert_eq!(
-            RefPath::from_keys(vec!["".into()]).unwrap_err(),
-            RefPathError::EmptySegment { path: "".into() }
+            RefPath::from_keys(vec![String::new()]).unwrap_err(),
+            RefPathError::EmptySegment {
+                path: String::new()
+            }
         );
         assert_eq!(
-            RefPath::from_keys(vec!["a".into(), "".into()]).unwrap_err(),
+            RefPath::from_keys(vec!["a".into(), String::new()]).unwrap_err(),
             RefPathError::EmptySegment { path: "a.".into() }
         );
         assert_eq!(

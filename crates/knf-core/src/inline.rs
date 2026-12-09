@@ -121,11 +121,13 @@ mod tests {
             PathError::Ref(RefPathError::EmptyPath)
         );
         assert_eq!(
-            PathLeaf::<String>::new(vec!["".into()], "1".into()).unwrap_err(),
-            PathError::Ref(RefPathError::EmptySegment { path: "".into() })
+            PathLeaf::<String>::new(vec![String::new()], "1".into()).unwrap_err(),
+            PathError::Ref(RefPathError::EmptySegment {
+                path: String::new()
+            })
         );
         assert_eq!(
-            PathLeaf::<String>::new(vec!["a".into(), "".into()], "1".into()).unwrap_err(),
+            PathLeaf::<String>::new(vec!["a".into(), String::new()], "1".into()).unwrap_err(),
             PathError::Ref(RefPathError::EmptySegment { path: "a.".into() })
         );
     }

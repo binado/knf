@@ -60,6 +60,7 @@ impl<'a> InterpolationOptions<'a> {
     }
 
     /// Replace the context document.
+    #[allow(clippy::return_self_not_must_use)] // `#[must_use]` on builders is a public-API choice
     pub fn with_context(self, context: Option<&'a Value>) -> Self {
         Self { context, ..self }
     }
@@ -97,11 +98,8 @@ pub fn merge_with_interpolation(
         visiting: Vec::new(),
         sink: Sink::default(),
     };
-    let resolved = resolver.eval(doc).map_err(InterpError::Cycle)?;
-    resolver
-        .sink
-        .finish(resolved)
-        .map_err(InterpError::Problems)
+    let value = resolver.eval(doc).map_err(InterpError::Cycle)?;
+    resolver.sink.finish(value).map_err(InterpError::Problems)
 }
 
 /// Resolves every reference in `doc`.

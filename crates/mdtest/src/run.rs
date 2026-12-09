@@ -40,8 +40,8 @@ pub(crate) fn execute(test: &Test, config: &Config<'_>) -> Outcome {
     }
 }
 
-fn expected_text(expected: &Option<Expected>) -> &str {
-    expected.as_ref().map_or("", |e| e.body.as_str())
+fn expected_text(expected: Option<&Expected>) -> &str {
+    expected.map_or("", |e| e.body.as_str())
 }
 
 /// One human-readable failure per mismatching stream, each anchored at `file:line`.
@@ -66,8 +66,16 @@ pub(crate) fn mismatches(file: &str, test: &Test, outcome: &Outcome) -> Vec<Stri
         );
     }
     for (what, expected, actual) in [
-        ("stdout", expected_text(&test.stdout), &outcome.stdout),
-        ("stderr", expected_text(&test.stderr), &outcome.stderr),
+        (
+            "stdout",
+            expected_text(test.stdout.as_ref()),
+            &outcome.stdout,
+        ),
+        (
+            "stderr",
+            expected_text(test.stderr.as_ref()),
+            &outcome.stderr,
+        ),
     ] {
         if expected != actual {
             let diff = TextDiff::from_lines(expected, actual.as_str());
@@ -89,7 +97,7 @@ fn fenced(label: &str, body: &str) -> String {
     format!("`{label}`:\n\n```text\n{body}```\n")
 }
 
-fn rewrite_stream(text: &str, expected: &Option<Expected>, actual: &str) -> Option<Edit> {
+fn rewrite_stream(text: &str, expected: Option<&Expected>, actual: &str) -> Option<Edit> {
     match (expected, actual.is_empty()) {
         (None, true) => None,
         (Some(e), true) => {
@@ -130,7 +138,7 @@ pub(crate) fn blessed(text: &str, tests: &[(&Test, Outcome)]) -> String {
                         });
                     }
                 }
-                _ => edits.extend(rewrite_stream(text, expected, actual)),
+                _ => edits.extend(rewrite_stream(text, expected.as_ref(), actual)),
             }
         }
         if !insertion.is_empty() {

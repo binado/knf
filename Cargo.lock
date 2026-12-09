@@ -377,6 +377,7 @@ name = "knf-convert"
 version = "0.10.0"
 dependencies = [
  "anyhow",
+ "indexmap",
  "knf-core",
  "serde",
  "serde-saphyr",

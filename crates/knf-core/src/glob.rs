@@ -110,7 +110,7 @@ impl Normalizer<'_> {
         self.push(byte, offset);
     }
 
-    fn glob_error(&self, kind: fast_glob::ErrorKind, index: usize) -> KeyGlobError {
+    fn glob_error(kind: fast_glob::ErrorKind, index: usize) -> KeyGlobError {
         KeyGlobError::Glob(GlobError { kind, index })
     }
 
@@ -123,7 +123,7 @@ impl Normalizer<'_> {
             byte = *self
                 .source
                 .get(*index)
-                .ok_or_else(|| self.glob_error(fast_glob::ErrorKind::TrailingBackslash, offset))?;
+                .ok_or_else(|| Self::glob_error(fast_glob::ErrorKind::TrailingBackslash, offset))?;
             byte = match byte {
                 b'b' => 8,
                 b'n' => b'\n',
@@ -147,7 +147,10 @@ impl Normalizer<'_> {
         let mut first = true;
         loop {
             let Some(&byte) = self.source.get(*index) else {
-                return Err(self.glob_error(fast_glob::ErrorKind::UnclosedBracket, start));
+                return Err(Self::glob_error(
+                    fast_glob::ErrorKind::UnclosedBracket,
+                    start,
+                ));
             };
             if byte == b']' && !first {
                 *index += 1;
@@ -221,7 +224,7 @@ impl FromStr for KeyGlobPattern {
                         if byte == b'\\' {
                             index += 1;
                             if index == norm.source.len() {
-                                return Err(norm.glob_error(
+                                return Err(Normalizer::glob_error(
                                     fast_glob::ErrorKind::TrailingBackslash,
                                     literal_offset,
                                 ));

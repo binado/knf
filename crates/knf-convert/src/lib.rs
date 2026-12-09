@@ -347,10 +347,15 @@ impl OutputFormat {
                 field: Limit::of_type("TOML cannot represent null object fields"),
                 elsewhere: Limit::of_type("TOML cannot represent null"),
             },
-            (Self::Toml, Value::Unsigned(u)) => Repr::Lossy {
-                limit: Limit::of_range("integer exceeds TOML's signed 64-bit range"),
-                fallback: Fallback::Float(u.get() as f64),
-            },
+            (Self::Toml, Value::Unsigned(u)) => {
+                // TOML integers are signed; values above `i64::MAX` are written as `f64`.
+                #[allow(clippy::cast_precision_loss)]
+                let as_float = u.get() as f64;
+                Repr::Lossy {
+                    limit: Limit::of_range("integer exceeds TOML's signed 64-bit range"),
+                    fallback: Fallback::Float(as_float),
+                }
+            }
             (Self::Json, Value::Null | Value::Unsigned(_) | Value::Float(_))
             | (Self::Toml, Value::Float(_) | Value::Datetime(_))
             | (
@@ -568,12 +573,12 @@ mod tests {
 
     fn emit(
         format: OutputFormat,
-        value: Value,
+        value: &Value,
         policy: Policy,
     ) -> Result<Converted<String>, EmitError> {
         Emit::new(format, Layout::Compact)
             .expect("these tests use formats with a compact layout")
-            .emit(&value, policy)
+            .emit(value, policy)
     }
 
     fn json_out(out: &Converted<String>) -> Json {
@@ -594,7 +599,7 @@ mod tests {
             "[nested]\ndate=1979-05-27\ntime=07:32:00\nlocal=1979-05-27T07:32:00\n\
              offset=1979-05-27T07:32:00-07:00\nfloats=[nan, inf, -inf, -nan]\n",
         );
-        let out = emit(OutputFormat::Json, from_toml(input), Policy::Lossy).unwrap();
+        let out = emit(OutputFormat::Json, &from_toml(input), Policy::Lossy).unwrap();
         assert!(out.lossy);
         assert_eq!(
             json_out(&out),
@@ -611,7 +616,7 @@ mod tests {
     #[test]
     fn toml_lossless_values_are_not_flagged() {
         let input = from_toml(toml("a = 1\nb = [1.5, 'x', true]\n"));
-        let out = emit(OutputFormat::Json, input, Policy::Strict).unwrap();
+        let out = emit(OutputFormat::Json, &input, Policy::Strict).unwrap();
         assert!(!out.lossy);
         assert_eq!(json_out(&out), json!({"a": 1, "b": [1.5, "x", true]}));
     }
@@ -630,7 +635,7 @@ mod tests {
         ] {
             let message = err(emit(
                 OutputFormat::Json,
-                from_toml(toml(text)),
+                &from_toml(toml(text)),
                 Policy::Strict,
             ));
             assert!(
@@ -643,19 +648,21 @@ mod tests {
     #[test]
     fn json_lossy_values_are_adjusted() {
         let input = json!({"nested": {"drop": null, "large": u64::MAX, "float": 1.5}});
-        let out = emit(OutputFormat::Toml, from_json(input), Policy::Lossy).unwrap();
+        let out = emit(OutputFormat::Toml, &from_json(input), Policy::Lossy).unwrap();
         assert!(out.lossy);
         let out = toml_out(&out);
         let nested = out["nested"].as_table().unwrap();
         assert!(!nested.contains_key("drop"));
-        assert_eq!(nested["large"].as_float(), Some(u64::MAX as f64));
+        #[allow(clippy::cast_precision_loss)] // same lossy `u64` to `f64` conversion as `represent`
+        let large = u64::MAX as f64;
+        assert_eq!(nested["large"].as_float(), Some(large));
         assert_eq!(nested["float"].as_float(), Some(1.5));
     }
 
     #[test]
     fn json_all_null_object_becomes_empty_table() {
         let input = from_json(json!({"a": {"b": null}}));
-        let out = emit(OutputFormat::Toml, input, Policy::Lossy).unwrap();
+        let out = emit(OutputFormat::Toml, &input, Policy::Lossy).unwrap();
         assert!(out.lossy);
         assert_eq!(toml_out(&out), toml("[a]\n"));
     }
@@ -664,17 +671,17 @@ mod tests {
     fn json_integer_boundaries() {
         for bound in [i64::MIN, i64::MAX] {
             let input = from_json(json!({ "v": bound }));
-            let out = emit(OutputFormat::Toml, input, Policy::Strict).unwrap();
+            let out = emit(OutputFormat::Toml, &input, Policy::Strict).unwrap();
             assert_eq!(toml_out(&out)["v"].as_integer(), Some(bound));
         }
         let over = || from_json(json!({"v": i64::MAX as u64 + 1}));
         assert!(
-            emit(OutputFormat::Toml, over(), Policy::Lossy)
+            emit(OutputFormat::Toml, &over(), Policy::Lossy)
                 .unwrap()
                 .lossy
         );
         assert_eq!(
-            err(emit(OutputFormat::Toml, over(), Policy::Strict)),
+            err(emit(OutputFormat::Toml, &over(), Policy::Strict)),
             "v: integer exceeds TOML's signed 64-bit range"
         );
     }
@@ -682,7 +689,7 @@ mod tests {
     #[test]
     fn json_lossless_values_are_not_flagged() {
         let input = from_json(json!({"a": [1, {"b": 2.5}], "c": "x", "d": false}));
-        let out = emit(OutputFormat::Toml, input, Policy::Strict).unwrap();
+        let out = emit(OutputFormat::Toml, &input, Policy::Strict).unwrap();
         assert!(!out.lossy);
     }
 
@@ -698,7 +705,7 @@ mod tests {
                 "a[0].b: integer exceeds TOML's signed 64-bit range",
             ),
         ] {
-            let result = emit(OutputFormat::Toml, from_json(input), Policy::Strict);
+            let result = emit(OutputFormat::Toml, &from_json(input), Policy::Strict);
             assert_eq!(err(result), message);
         }
     }
@@ -709,13 +716,13 @@ mod tests {
             assert_eq!(
                 err(emit(
                     OutputFormat::Toml,
-                    from_json(json!({"a": [1, null]})),
+                    &from_json(json!({"a": [1, null]})),
                     policy
                 )),
                 "a[1]: TOML cannot represent null"
             );
             assert_eq!(
-                err(emit(OutputFormat::Toml, Value::Null, policy)),
+                err(emit(OutputFormat::Toml, &Value::Null, policy)),
                 "<root>: TOML cannot represent null"
             );
         }
@@ -724,7 +731,7 @@ mod tests {
     #[test]
     fn error_exposes_path_and_reason() {
         let input = from_json(json!({"a": [null]}));
-        let error = emit(OutputFormat::Toml, input, Policy::Lossy).unwrap_err();
+        let error = emit(OutputFormat::Toml, &input, Policy::Lossy).unwrap_err();
         let EmitError::Conversion(error) = error else {
             panic!("{error}")
         };
@@ -747,14 +754,14 @@ mod tests {
                 Unrepresentable::Range,
             ),
         ] {
-            let error = emit(format, from_json(value), Policy::Strict).unwrap_err();
+            let error = emit(format, &from_json(value), Policy::Strict).unwrap_err();
             let EmitError::Conversion(error) = error else {
                 panic!("{error}")
             };
             assert_eq!(error.category(), category);
         }
         let float = Value::Object([("a".into(), Value::Float(f64::NAN))].into_iter().collect());
-        let error = emit(OutputFormat::Json, float, Policy::Strict).unwrap_err();
+        let error = emit(OutputFormat::Json, &float, Policy::Strict).unwrap_err();
         let EmitError::Conversion(error) = error else {
             panic!("{error}")
         };
@@ -765,7 +772,7 @@ mod tests {
     fn error_paths_skip_successful_siblings() {
         let input = from_json(json!({"ok": {"x": [1]}, "bad": [null]}));
         assert_eq!(
-            err(emit(OutputFormat::Toml, input, Policy::Lossy)),
+            err(emit(OutputFormat::Toml, &input, Policy::Lossy)),
             "bad[0]: TOML cannot represent null"
         );
     }
