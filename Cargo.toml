@@ -30,6 +30,20 @@ knf-core = { path = "crates/knf-core", version = "0.10.0" }
 knf-convert = { path = "crates/knf-convert", version = "0.10.0" }
 knf-cli = { path = "crates/knf", version = "0.10.0" }
 
+[workspace.lints.rust]
+# No handwritten `unsafe`. Deny leaves room for a PyO3 macro's
+# `allow(unsafe_code)` inside knf-py.
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_extern_crates = "warn"
+unused_import_braces = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
 [profile.release]
 lto = "thin"
 strip = true

@@ -38,3 +38,6 @@ harness = false
 name = "mdtest_yaml"
 harness = false
 required-features = ["yaml"]
+
+[lints]
+workspace = true

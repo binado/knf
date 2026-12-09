@@ -80,7 +80,7 @@ impl<'a> InterpolationOptions<'a> {
 pub fn merge_with_interpolation(
     configs: impl IntoIterator<Item = Value>,
     merge_options: &MergeOptions,
-    options: &InterpolationOptions,
+    options: &InterpolationOptions<'_>,
 ) -> Result<Value, InterpError> {
     let (graph, doc, context) =
         Graph::from_configs(configs, merge_options.shallow.as_ref(), options.context);
@@ -108,7 +108,7 @@ pub fn merge_with_interpolation(
 ///
 /// Reports all unresolved and malformed references together; a cycle is
 /// reported alone.
-pub fn interpolate(doc: Value, options: &InterpolationOptions) -> Result<Value, InterpError> {
+pub fn interpolate(doc: Value, options: &InterpolationOptions<'_>) -> Result<Value, InterpError> {
     merge_with_interpolation([doc], &MergeOptions::default(), options)
 }
 

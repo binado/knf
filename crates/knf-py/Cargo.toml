@@ -29,3 +29,6 @@ knf-cli.workspace = true
 indexmap.workspace = true
 toml.workspace = true
 pyo3 = { version = "0.29", features = ["abi3-py311"] }
+
+[lints]
+workspace = true

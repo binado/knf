@@ -36,7 +36,7 @@ pub(super) fn dict_to_value(data: &Bound<'_, PyDict>, source: Option<&str>) -> P
     convert(data.as_any(), &mut walk)
 }
 
-fn convert(value: &Bound<'_, PyAny>, walk: &mut Walk) -> PyResult<Value> {
+fn convert(value: &Bound<'_, PyAny>, walk: &mut Walk<'_>) -> PyResult<Value> {
     let container = value.is_instance_of::<PyDict>()
         || value.is_instance_of::<PyList>()
         || value.is_instance_of::<PyTuple>();
@@ -81,7 +81,7 @@ fn convert(value: &Bound<'_, PyAny>, walk: &mut Walk) -> PyResult<Value> {
     Ok(result)
 }
 
-fn scalar(value: &Bound<'_, PyAny>, walk: &Walk) -> PyResult<Value> {
+fn scalar(value: &Bound<'_, PyAny>, walk: &Walk<'_>) -> PyResult<Value> {
     if value.is_none() {
         return Ok(Value::Null);
     }
@@ -117,7 +117,7 @@ fn scalar(value: &Bound<'_, PyAny>, walk: &Walk) -> PyResult<Value> {
 }
 
 /// A `datetime`, `date` or `time` as a TOML datetime, or `None` for other types.
-fn datetime(value: &Bound<'_, PyAny>, walk: &Walk) -> PyResult<Option<toml::value::Datetime>> {
+fn datetime(value: &Bound<'_, PyAny>, walk: &Walk<'_>) -> PyResult<Option<toml::value::Datetime>> {
     // Go through the standard library, as `datetime_to_py` does, for abi3.
     let module = value.py().import("datetime")?;
     let is_datetime = value.is_instance(&module.getattr("datetime")?)?;

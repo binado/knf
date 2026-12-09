@@ -171,10 +171,10 @@ fn file_errors_name_the_failing_path() {
         panic!("expected a file error, got {err:?}");
     };
     assert_eq!(*path, broken);
-    let chain: Vec<String> =
-        std::iter::successors(Some(&err as &dyn std::error::Error), |cause| cause.source())
-            .map(ToString::to_string)
-            .collect();
+    let error: &dyn std::error::Error = &err;
+    let chain: Vec<String> = std::iter::successors(Some(error), |cause| cause.source())
+        .map(ToString::to_string)
+        .collect();
     assert_eq!(
         chain[..2],
         [

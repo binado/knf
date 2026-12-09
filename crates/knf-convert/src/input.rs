@@ -184,7 +184,7 @@ pub struct LoadOptions<'a> {
 /// Infer one format for `files` and `options.context`, then read them in order.
 pub fn load_configs<P: AsRef<Path>>(
     files: &[P],
-    options: LoadOptions,
+    options: LoadOptions<'_>,
 ) -> Result<Configs, LoadError> {
     let LoadOptions { context, fallback } = options;
     let format = resolve_format(files.iter().map(AsRef::as_ref), context, fallback)?;

@@ -157,12 +157,12 @@ fn resolve_format_checks_extensions_before_reading() {
         resolve_format(["a.toml", "b.TOML"], None, Some(InputFormat::Json)).unwrap(),
         InputFormat::Toml
     );
-    let context = Some(std::path::Path::new("ctx.toml"));
+    let context = Some(Path::new("ctx.toml"));
     // The inputs clash first, so the context is not to blame.
     assert!(matches!(
         resolve_format(["a.json", "b.toml"], context, None),
         Err(LoadError::MixedFormats { first, conflict, role: Role::Input, .. })
-            if first == std::path::Path::new("a.json") && conflict == std::path::Path::new("b.toml")
+            if first == Path::new("a.json") && conflict == Path::new("b.toml")
     ));
     assert!(matches!(
         resolve_format(["a.json"], context, None),
@@ -173,7 +173,7 @@ fn resolve_format_checks_extensions_before_reading() {
     ));
     assert!(matches!(
         resolve_format(["a.yaml"], None, None),
-        Err(LoadError::UnknownExtension { path, .. }) if path == std::path::Path::new("a.yaml")
+        Err(LoadError::UnknownExtension { path, .. }) if path == Path::new("a.yaml")
     ));
 }
 

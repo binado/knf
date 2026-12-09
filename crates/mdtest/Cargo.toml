@@ -14,3 +14,6 @@ name = "mdtest"
 shlex = "2.0.1"
 similar = "3.2.1"
 tempfile.workspace = true
+
+[lints]
+workspace = true
