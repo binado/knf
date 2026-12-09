@@ -89,7 +89,7 @@ impl Body {
     }
 }
 
-fn parts(pieces: Vec<Piece>) -> Rc<[Part]> {
+fn parts(pieces: Vec<Piece<'_>>) -> Rc<[Part]> {
     pieces
         .into_iter()
         .map(|piece| match piece {

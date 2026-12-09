@@ -96,7 +96,7 @@ fn yaml_keeps_null_unsigned_and_nonfinite_values_in_one_document() {
         out.value,
         "nil: null\nmax: 18446744073709551615\nfloats:\n- .nan\n- .inf\n"
     );
-    let date = knf_convert::InputFormat::Toml
+    let date = InputFormat::Toml
         .parse_document("[nested]\nday = 1979-05-27")
         .unwrap();
     let error = Emit::Yaml.emit(&date, Policy::Strict).unwrap_err();

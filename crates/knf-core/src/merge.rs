@@ -73,7 +73,7 @@ pub fn merge(configs: impl IntoIterator<Item = Value>, opts: &MergeOptions) -> V
 pub fn merge_configs(
     configs: impl IntoIterator<Item = Value>,
     merge_options: &MergeOptions,
-    interpolation: Option<InterpolationOptions>,
+    interpolation: Option<InterpolationOptions<'_>>,
 ) -> Result<Value, InterpError> {
     match interpolation {
         Some(options) => merge_with_interpolation(configs, merge_options, &options),
@@ -106,7 +106,7 @@ fn merge_at(base: &mut Value, over: Value, opts: &MergeOptions, path: &mut Vec<S
 pub fn merge_layers(
     configs: impl IntoIterator<Item = Value>,
     merge_options: &MergeOptions,
-    interpolation: Option<InterpolationOptions>,
+    interpolation: Option<InterpolationOptions<'_>>,
 ) -> Result<Value, InterpError> {
     merge_configs(configs, merge_options, interpolation)
 }

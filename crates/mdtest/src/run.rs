@@ -14,7 +14,7 @@ pub(crate) struct Outcome {
     pub code: Option<i32>,
 }
 
-pub(crate) fn execute(test: &Test, config: &Config) -> Outcome {
+pub(crate) fn execute(test: &Test, config: &Config<'_>) -> Outcome {
     let dir = tempfile::tempdir().expect("tempdir");
     for file in &test.files {
         let full = dir.path().join(&file.path);
@@ -148,7 +148,7 @@ pub(crate) fn blessed(text: &str, tests: &[(&Test, Outcome)]) -> String {
     out
 }
 
-pub(crate) fn run_file(path: &Path, config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn run_file(path: &Path, config: &Config<'_>) -> Result<(), Box<dyn std::error::Error>> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())

@@ -16,6 +16,6 @@ pub struct Config<'a> {
 
 /// Runs every selected section of the fixture at `path`, or rewrites its expected output
 /// when `MDTEST_UPDATE` is set.
-pub fn run_file(path: &Path, config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run_file(path: &Path, config: &Config<'_>) -> Result<(), Box<dyn std::error::Error>> {
     run::run_file(path, config)
 }
