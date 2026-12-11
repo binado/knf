@@ -12,7 +12,7 @@ use crate::{Seg, Value};
 
 use super::report::{Outcome, Reported};
 use super::scan::{Piece, ScanError, Scanned, scan};
-use super::{Cycle, ENV, Origin, Resolver, child};
+use super::{Cycle, Origin, Resolver, child};
 use scalar::{Container, Scalar};
 
 pub(super) type Id = usize;
@@ -75,26 +75,14 @@ pub(super) enum Part {
     Malformed(ScanError),
 }
 
-/// A reference body, with its inner references already parsed.
-#[derive(Clone)]
-pub(super) struct Body(pub Rc<[Part]>);
-
-impl Body {
-    fn parse(text: &str) -> Self {
-        Self(match scan(text) {
-            Scanned::Plain(text) => [Part::Literal(text.into_owned())].into(),
-            Scanned::Whole(body) => [Part::Ref(Self::parse(body))].into(),
-            Scanned::Template(pieces) => parts(pieces),
-        })
-    }
-}
+pub(super) type Body = Rc<str>;
 
 fn parts(pieces: Vec<Piece<'_>>) -> Rc<[Part]> {
     pieces
         .into_iter()
         .map(|piece| match piece {
             Piece::Literal(text) => Part::Literal(text.to_owned()),
-            Piece::Ref(body) => Part::Ref(Body::parse(body)),
+            Piece::Ref(body) => Part::Ref(body.into()),
             Piece::Malformed(error) => Part::Malformed(error),
         })
         .collect()
@@ -103,7 +91,7 @@ fn parts(pieces: Vec<Piece<'_>>) -> Rc<[Part]> {
 fn string_expr(text: &str) -> Expr {
     match scan(text) {
         Scanned::Plain(text) => Expr::Scalar(text.into_owned().into()),
-        Scanned::Whole(body) => Expr::WholeRef(Body::parse(body)),
+        Scanned::Whole(body) => Expr::WholeRef(body.into()),
         Scanned::Template(pieces) => Expr::Template(parts(pieces)),
     }
 }
@@ -115,7 +103,7 @@ pub(super) enum Expr {
     WholeRef(Body),
     /// A string with references among text.
     Template(Rc<[Part]>),
-    /// An environment value: never scanned, and its children stay terminal.
+    /// A computed value and its children are never scanned again.
     Terminal(Value),
     Object(Object),
     Array(Vec<Id>),
@@ -132,6 +120,43 @@ pub(super) struct Node {
     pub origin: Origin,
     /// Where the expression was written, or where a merge lands.
     pub path: Vec<Seg>,
+}
+
+pub(super) enum Lookup<T> {
+    Found(T),
+    Absent,
+    WrongType,
+}
+
+/// A node and the document path that reached it. Context fallback looks up
+/// the whole path, however the node was reached.
+#[derive(Clone)]
+pub(super) struct Place {
+    pub id: Id,
+    path: Vec<Seg>,
+}
+
+impl Place {
+    pub(super) fn root(id: Id) -> Self {
+        Self {
+            id,
+            path: Vec::new(),
+        }
+    }
+
+    pub(super) fn child(&self, id: Id, seg: Seg) -> Self {
+        Self {
+            id,
+            path: child(&self.path, seg),
+        }
+    }
+
+    fn descend(&self, id: Id, path: &[Seg]) -> Self {
+        Self {
+            id,
+            path: [self.path.as_slice(), path].concat(),
+        }
+    }
 }
 
 /// Which in-progress chain a node joins; re-entering one is a cycle.
@@ -188,13 +213,13 @@ impl<'a> Graph<'a> {
         (graph, doc, context)
     }
 
-    fn add(&mut self, expr: Expr, origin: Origin, path: Vec<Seg>) -> Id {
+    pub(super) fn add(&mut self, expr: Expr, origin: Origin, path: Vec<Seg>) -> Id {
         self.nodes.push(Node { expr, origin, path });
         self.nodes.len() - 1
     }
 
     /// Where a node derived from `id` is reported to be.
-    fn site(&self, id: Id) -> (Origin, Vec<Seg>) {
+    pub(super) fn site(&self, id: Id) -> (Origin, Vec<Seg>) {
         let node = &self.nodes[id];
         (node.origin, node.path.clone())
     }
@@ -290,35 +315,35 @@ impl Resolver<'_> {
         }
     }
 
-    /// The node a whole-string reference at `id` names. Environment values
+    /// The node a whole-string reference at `id` names. Computed values
     /// become terminal nodes.
     pub(super) fn resolve_ref(&mut self, id: Id, body: &Body) -> Result<Outcome<Id>, Cycle> {
-        if let Some(&target) = self.targets.get(&id) {
+        if let Some(&(target, height)) = self.targets.get(&id) {
+            self.reached(height);
             return Ok(target);
         }
-        let target = self.within(Stack::Shaping, id, |resolver| {
-            let body = match resolver.expand(&body.0, id)? {
-                Ok(body) => body,
-                Err(reported) => return Ok(Err(reported)),
-            };
-            let Some(name) = body.strip_prefix(ENV) else {
-                return resolver.target(&body, id);
-            };
-            Ok(resolver.env_value(name, &body, id).map(|found| {
-                let value = (resolver.parse_inline)(found);
-                let (origin, path) = resolver.graph.site(id);
-                resolver.graph.add(Expr::Terminal(value), origin, path)
-            }))
+        let (target, height) = self.frame(id, |resolver| {
+            resolver.within(Stack::Shaping, id, |resolver| resolver.expression(body, id))
         })?;
-        self.targets.insert(id, target);
+        let target = target.and_then(|target| target);
+        self.targets.insert(id, (target, height));
         Ok(target)
     }
 
     pub(super) fn shape(&mut self, id: Id) -> Result<Shape, Cycle> {
-        if let Some(shape) = self.shapes.get(&id) {
-            return Ok(shape.clone());
+        if let Some((shape, height)) = self.shapes.get(&id) {
+            let (shape, height) = (shape.clone(), *height);
+            self.reached(height);
+            return Ok(shape);
         }
-        let shape = match &self.graph.nodes[id].expr {
+        let (shape, height) = self.frame(id, |resolver| resolver.shape_uncached(id))?;
+        let shape = shape.unwrap_or_else(Shape::Missing);
+        self.shapes.insert(id, (shape.clone(), height));
+        Ok(shape)
+    }
+
+    fn shape_uncached(&mut self, id: Id) -> Result<Shape, Cycle> {
+        Ok(match &self.graph.nodes[id].expr {
             Expr::Scalar(_) | Expr::Template(_) => Shape::Scalar,
             Expr::WholeRef(body) => {
                 let body = body.clone();
@@ -339,9 +364,7 @@ impl Resolver<'_> {
             &Expr::Merge { base, over } => self.within(Stack::Shaping, id, |resolver| {
                 resolver.merge_shape(id, base, over)
             })?,
-        };
-        self.shapes.insert(id, shape.clone());
-        Ok(shape)
+        })
     }
 
     fn terminal_shape(&mut self, id: Id, value: Value) -> Shape {
@@ -398,50 +421,136 @@ impl Resolver<'_> {
         base
     }
 
-    /// Output first by complete path, then context.
-    pub(super) fn lookup(&mut self, path: &[Seg]) -> Result<Option<Id>, Cycle> {
-        let doc = self.doc;
-        if let Some(found) = self.walk(doc, path)? {
-            return Ok(Some(found));
-        }
-        match self.context {
-            Some(context) => self.walk(context, path),
-            None => Ok(None),
-        }
-    }
-
-    fn walk(&mut self, mut id: Id, path: &[Seg]) -> Result<Option<Id>, Cycle> {
-        for seg in path {
-            match self.child(id, seg)? {
-                Some(next) => id = next,
-                None => return Ok(None),
+    /// Looks up `path` below `place`, then the whole path in the context.
+    /// Context can supply a complete path even when a prefix is a scalar in output.
+    pub(super) fn lookup(&mut self, place: &Place, path: &[Seg]) -> Result<Lookup<Place>, Cycle> {
+        let mut found = self.walk(place.id, path)?;
+        if !matches!(found, Lookup::Found(_))
+            && let Some(context) = self.context
+        {
+            let full = [place.path.as_slice(), path].concat();
+            match self.walk(context, &full)? {
+                Lookup::Absent => {}
+                other => found = other,
             }
         }
-        Ok(Some(id))
-    }
-
-    fn child(&mut self, id: Id, seg: &Seg) -> Result<Option<Id>, Cycle> {
-        if self.shaping.contains(&id) {
-            return Ok(self.explicit(id, seg));
-        }
-        Ok(match (self.shape(id)?, seg) {
-            (Shape::Object(fields), Seg::Key(key)) => fields.get(key).copied(),
-            (Shape::Array(items), Seg::Index(index)) => items.get(*index).copied(),
-            _ => None,
+        Ok(match found {
+            Lookup::Found(id) => Lookup::Found(place.descend(id, path)),
+            Lookup::Absent => Lookup::Absent,
+            Lookup::WrongType => Lookup::WrongType,
         })
     }
 
-    /// While its structure is being decided, a node exposes only the children
-    /// written locally; anything else is absent from the output.
-    fn explicit(&self, id: Id, seg: &Seg) -> Option<Id> {
-        match (&self.graph.nodes[id].expr, seg) {
-            (Expr::Object(fields), Seg::Key(key)) => fields.get(key).copied(),
-            (&Expr::Merge { base, over }, _) => self.explicit(over, seg).or_else(|| {
-                matches!(self.graph.nodes[over].expr, Expr::Object(_))
-                    .then(|| self.explicit(base, seg))
-                    .flatten()
-            }),
-            _ => None,
+    fn walk(&mut self, mut id: Id, path: &[Seg]) -> Result<Lookup<Id>, Cycle> {
+        for seg in path {
+            match self.step(id, seg)? {
+                Lookup::Found(next) => id = next,
+                other => return Ok(other),
+            }
         }
+        Ok(Lookup::Found(id))
+    }
+
+    /// The child of `id` at `seg`. While a node's structure is being decided,
+    /// the child comes from the operands that decide it. If they are not yet
+    /// decided either, the child is assumed absent, and [`Self::verify`]
+    /// checks the assumption once everything is resolved.
+    fn step(&mut self, id: Id, seg: &Seg) -> Result<Lookup<Id>, Cycle> {
+        if self.shaping.contains(&id) {
+            if let Some(found) = self.step_shaping(id, seg)? {
+                return Ok(found);
+            }
+            self.assumed.push((id, seg.clone()));
+            return Ok(Lookup::Absent);
+        }
+        Ok(match (self.shape(id)?, seg) {
+            (Shape::Object(fields), Seg::Key(key)) => fields.get(key).copied().into(),
+            (Shape::Array(items), Seg::Index(index)) => items.get(*index).copied().into(),
+            (Shape::Missing(_), _) => Lookup::Absent,
+            (Shape::Scalar, _)
+                if !matches!(self.graph.nodes[id].expr, Expr::Template(_))
+                    && matches!(self.eval(id)?, Ok(Value::Null) | Err(_)) =>
+            {
+                Lookup::Absent
+            }
+            _ => Lookup::WrongType,
+        })
+    }
+
+    /// [`Self::step`] into a node on the shaping stack, or `None` while that is undecided.
+    fn step_shaping(&mut self, id: Id, seg: &Seg) -> Result<Option<Lookup<Id>>, Cycle> {
+        match self.graph.nodes[id].expr {
+            Expr::WholeRef(_) => match self.targets.get(&id) {
+                Some(&(Ok(target), _)) => self.step(target, seg).map(Some),
+                Some(&(Err(_), _)) => Ok(Some(Lookup::Absent)),
+                None => Ok(None),
+            },
+            Expr::Merge { base, over } => {
+                let Some(over_object) = self.decided_object(over)? else {
+                    return Ok(None);
+                };
+                let from_over = self.step(over, seg)?;
+                if !over_object {
+                    return Ok(Some(from_over));
+                }
+                let Some(base_object) = self.decided_object(base)? else {
+                    return Ok(None);
+                };
+                if !base_object {
+                    return Ok(Some(from_over));
+                }
+                // The child `overlay` will create; `combine` returns the same node.
+                Ok(Some(match (self.step(base, seg)?, from_over) {
+                    (Lookup::Found(b), Lookup::Found(o)) => {
+                        let (origin, path) = self.graph.site(id);
+                        Lookup::Found(self.graph.combine(b, o, origin, child(&path, seg.clone())))
+                    }
+                    (found @ Lookup::Found(_), _) | (_, found @ Lookup::Found(_)) => found,
+                    (other, _) => other,
+                }))
+            }
+            _ => self.step(id, seg).map(Some),
+        }
+    }
+
+    /// Whether `id` merges as an object, or `None` while that is undecided.
+    fn decided_object(&mut self, id: Id) -> Result<Option<bool>, Cycle> {
+        if self.shaping.contains(&id) {
+            match self.graph.nodes[id].expr {
+                Expr::Merge { over, .. } => return self.decided_object(over),
+                Expr::WholeRef(_) => {
+                    return match self.targets.get(&id) {
+                        Some(&(Ok(target), _)) => self.decided_object(target),
+                        Some(&(Err(_), _)) => Ok(Some(false)),
+                        None => Ok(None),
+                    };
+                }
+                _ => {}
+            }
+        }
+        Ok(Some(matches!(self.shape(id)?, Shape::Object(_))))
+    }
+
+    /// Checks every child assumed absent while its parent was undecided. A
+    /// parent that resolved with that child depended on itself.
+    pub(super) fn verify(&mut self) -> Result<(), Cycle> {
+        for (id, seg) in std::mem::take(&mut self.assumed) {
+            let present = match (self.shape(id)?, &seg) {
+                (Shape::Object(fields), Seg::Key(key)) => fields.contains_key(key),
+                (Shape::Array(items), Seg::Index(index)) => *index < items.len(),
+                _ => false,
+            };
+            if present {
+                let path = self.graph.nodes[id].path.clone();
+                return Err(Cycle::new(vec![path.clone(), child(&path, seg)]));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl From<Option<Id>> for Lookup<Id> {
+    fn from(child: Option<Id>) -> Self {
+        child.map_or(Self::Absent, Self::Found)
     }
 }

@@ -20,8 +20,8 @@ impl StubEnv {
 }
 
 impl Env for StubEnv {
-    fn lookup(&self, name: &str) -> Option<String> {
-        self.0.get(name).cloned()
+    fn lookup(&self, name: &str) -> Option<std::ffi::OsString> {
+        self.0.get(name).map(Into::into)
     }
 }
 
@@ -75,34 +75,26 @@ macro_rules! common_tests {
             env: &dyn Env,
             options: &MergeOptions,
         ) -> Result<Value, InterpError> {
-            merge_with_interpolation(
-                [doc],
-                options,
-                &InterpolationOptions {
-                    context,
-                    env,
-                    parse_inline: &|text| FORMAT.parse_inline(text),
-                },
-            )
+            merge_with_interpolation([doc], options, &InterpolationOptions { context, env })
         }
 
         #[test]
         fn context_falls_back_per_complete_path_without_merging() {
             let doc = obj(vec![
                 ("db", obj(vec![("host", s("prod"))])),
-                ("port", s("${db.port}")),
-                ("copy", s("${db}")),
+                ("port", s("${.db.port}")),
+                ("copy", s("${.db}")),
                 ("items", Value::Array(vec![n(1)])),
-                ("last", s("${items[1]}")),
+                ("last", s("${.items[1]}")),
                 ("scalar", n(0)),
-                ("nested", s("${scalar.child}")),
+                ("nested", s("${.scalar.child}")),
             ]);
             let context = obj(vec![
                 ("db", obj(vec![("host", s("shared")), ("port", n(5432))])),
                 ("items", Value::Array(vec![n(2), n(3)])),
                 ("scalar", obj(vec![("child", n(4))])),
-                ("unused", s("${missing}")),
-                ("cycle", s("${cycle}")),
+                ("unused", s("${.missing}")),
+                ("cycle", s("${.cycle}")),
                 ("malformed", s("${}")),
             ]);
             let out = interpolate_with_context(doc, &context, &StubEnv::default()).unwrap();
@@ -119,12 +111,12 @@ macro_rules! common_tests {
         fn context_dependencies_prefer_output_and_containers_keep_their_children() {
             let doc = obj(vec![
                 ("host", s("prod")),
-                ("url", s("${service.url}")),
-                ("copy", s("${service}")),
+                ("url", s("${.service.url}")),
+                ("copy", s("${.service}")),
             ]);
             let service = obj(vec![
                 ("host", s("own")),
-                ("url", s("https://${host}/api")),
+                ("url", s("https://${.host}/api")),
                 ("ports", Value::Array(vec![n(5432)])),
             ]);
             let context = obj(vec![("host", s("shared")), ("service", service)]);
@@ -143,19 +135,19 @@ macro_rules! common_tests {
 
         #[test]
         fn context_environment_is_terminal_and_escaping_is_preserved() {
-            let doc = obj(vec![("copy", s("${settings}"))]);
+            let doc = obj(vec![("copy", s("${.settings}"))]);
             let context = obj(vec![(
                 "settings",
                 obj(vec![
-                    ("literal", s("$${missing}")),
-                    ("raw", s("${env:TEXT}")),
-                    ("port", s("${env:PORT}")),
+                    ("literal", s("$${.missing}")),
+                    ("raw", s("${$ENV.TEXT}")),
+                    ("port", s("${$ENV.PORT}")),
                 ]),
             )]);
             let out = interpolate_with_context(
                 doc,
                 &context,
-                &StubEnv::new(&[("TEXT", "${missing}"), ("PORT", "8080")]),
+                &StubEnv::new(&[("TEXT", "${.missing}"), ("PORT", "8080")]),
             )
             .unwrap();
             assert_eq!(
@@ -163,9 +155,9 @@ macro_rules! common_tests {
                 obj(vec![(
                     "copy",
                     obj(vec![
-                        ("literal", s("${missing}")),
-                        ("raw", s("${missing}")),
-                        ("port", n(8080)),
+                        ("literal", s("${.missing}")),
+                        ("raw", s("${.missing}")),
+                        ("port", s("8080")),
                     ])
                 )])
             );
@@ -173,47 +165,47 @@ macro_rules! common_tests {
 
         #[test]
         fn context_does_not_hide_output_errors() {
-            let doc = obj(vec![("value", s("${missing}")), ("copy", s("${value}"))]);
+            let doc = obj(vec![("value", s("${.missing}")), ("copy", s("${.value}"))]);
             let context = obj(vec![("value", n(42))]);
             let err = interpolate_with_context(doc, &context, &StubEnv::default()).unwrap_err();
             assert_eq!(
                 err.to_string(),
-                "unresolved reference\n  --> value: `missing`"
+                "unresolved reference\n  --> value: `.missing`"
             );
         }
 
         #[test]
         fn repeated_context_dependencies_report_one_problem_at_the_source_path() {
-            let doc = obj(vec![("a", s("${settings.bad}")), ("b", s("${settings}"))]);
-            let context = obj(vec![("settings", obj(vec![("bad", s("${missing}"))]))]);
+            let doc = obj(vec![("a", s("${.settings.bad}")), ("b", s("${.settings}"))]);
+            let context = obj(vec![("settings", obj(vec![("bad", s("${.missing}"))]))]);
             let err = interpolate_with_context(doc, &context, &StubEnv::default()).unwrap_err();
             assert_eq!(
                 err.to_string(),
-                "unresolved reference\n  --> settings.bad (context): `missing`"
+                "unresolved reference\n  --> settings.bad (context): `.missing`"
             );
             assert!(!err.to_string().ends_with('\n'));
         }
 
         #[test]
         fn context_and_cross_source_cycles_are_detected() {
-            let doc = obj(vec![("copy", s("${a}"))]);
-            let context = obj(vec![("a", s("${b}")), ("b", s("${a}"))]);
+            let doc = obj(vec![("copy", s("${.a}"))]);
+            let context = obj(vec![("a", s("${.b}")), ("b", s("${.a}"))]);
             let err = interpolate_with_context(doc, &context, &StubEnv::default()).unwrap_err();
             assert_eq!(err.to_string(), "reference cycle: `a` -> `b` -> `a`");
-            let doc = obj(vec![("a", s("${b}"))]);
-            let context = obj(vec![("b", s("${a}"))]);
+            let doc = obj(vec![("a", s("${.b}"))]);
+            let context = obj(vec![("b", s("${.a}"))]);
             let err = interpolate_with_context(doc, &context, &StubEnv::default()).unwrap_err();
             assert_eq!(err.to_string(), "reference cycle: `a` -> `b` -> `a`");
         }
 
         #[test]
         fn context_container_beneath_an_output_scalar_keeps_its_source() {
-            let doc = obj(vec![("a", s("${a.child}")), ("again", s("${a.child}"))]);
+            let doc = obj(vec![("a", s("${.a.child}")), ("again", s("${.a.child}"))]);
             let context = obj(vec![(
                 "a",
                 obj(vec![(
                     "child",
-                    obj(vec![("value", n(7)), ("copy", s("${a.child.value}"))]),
+                    obj(vec![("value", n(7)), ("copy", s("${.a.child.value}"))]),
                 )]),
             )]);
             let out = interpolate_with_context(doc, &context, &StubEnv::default()).unwrap();
@@ -223,12 +215,12 @@ macro_rules! common_tests {
 
         #[test]
         fn embedded_context_containers_are_rejected() {
-            let doc = obj(vec![("copy", s("x${settings}"))]);
+            let doc = obj(vec![("copy", s("x${.settings}"))]);
             let context = obj(vec![("settings", obj(vec![("port", n(80))]))]);
             let err = interpolate_with_context(doc, &context, &StubEnv::default()).unwrap_err();
             assert_eq!(
                 err.to_string(),
-                "reference cannot be rendered into a string\n  --> copy: `settings` is an object"
+                "reference cannot be rendered into a string\n  --> copy: `.settings` is an object"
             );
         }
 
@@ -249,11 +241,7 @@ macro_rules! common_tests {
                 &MergeOptions {
                     shallow: shallow.map(|pattern| pattern.parse().unwrap()),
                 },
-                &InterpolationOptions {
-                    context,
-                    env,
-                    parse_inline: &|text| FORMAT.parse_inline(text),
-                },
+                &InterpolationOptions { context, env },
             )
         }
 
@@ -261,7 +249,7 @@ macro_rules! common_tests {
         fn a_reference_merges_with_a_later_object_against_the_final_document() {
             let base = obj(vec![
                 ("bar", obj(vec![("a", n(1)), ("d", n(1))])),
-                ("foo", obj(vec![("b", s("${bar}"))])),
+                ("foo", obj(vec![("b", s("${.bar}"))])),
             ]);
             let over = obj(vec![("foo", obj(vec![("b", obj(vec![("a", n(4))]))]))]);
             let out = fold(vec![base.clone(), over.clone()]).unwrap();
@@ -283,13 +271,13 @@ macro_rules! common_tests {
                 obj(vec![
                     ("foo", obj(vec![("x", n(1)), ("y", n(1))])),
                     ("a", obj(vec![("p", n(1))])),
-                    ("c", s("${a}")),
+                    ("c", s("${.a}")),
                 ]),
                 obj(vec![
-                    ("foo", s("${bar}")),
+                    ("foo", s("${.bar}")),
                     ("bar", obj(vec![("y", n(2)), ("z", n(2))])),
                     ("b", obj(vec![("q", n(2))])),
-                    ("c", s("${b}")),
+                    ("c", s("${.b}")),
                 ]),
             ])
             .unwrap();
@@ -309,10 +297,13 @@ macro_rules! common_tests {
                 let out = fold(vec![
                     obj(vec![
                         ("r", referent.clone()),
-                        ("left", s("${r}")),
+                        ("left", s("${.r}")),
                         ("right", obj(vec![("x", n(1))])),
                     ]),
-                    obj(vec![("left", obj(vec![("y", n(2))])), ("right", s("${r}"))]),
+                    obj(vec![
+                        ("left", obj(vec![("y", n(2))])),
+                        ("right", s("${.r}")),
+                    ]),
                 ])
                 .unwrap();
                 assert_eq!(out.as_object().unwrap()["left"], obj(vec![("y", n(2))]));
@@ -324,9 +315,9 @@ macro_rules! common_tests {
         fn a_replaced_operand_is_never_resolved_but_a_deciding_reference_must_resolve() {
             let replaced = fold(vec![
                 obj(vec![
-                    ("a", s("${missing}")),
-                    ("b", s("${env:UNSET}")),
-                    ("c", s("x${missing}")),
+                    ("a", s("${.missing}")),
+                    ("b", s("${$ENV.UNSET}")),
+                    ("c", s("x${.missing}")),
                 ]),
                 obj(vec![
                     ("a", n(1)),
@@ -338,9 +329,9 @@ macro_rules! common_tests {
             assert_eq!(replaced.as_object().unwrap()["c"], obj(vec![("k", n(1))]));
             let err = fold(vec![
                 obj(vec![
-                    ("a", s("${missing}")),
-                    ("b", s("${env:UNSET}")),
-                    ("c", s("${gone}")),
+                    ("a", s("${.missing}")),
+                    ("b", s("${$ENV.UNSET}")),
+                    ("c", s("${.gone}")),
                     ("d", s("${}")),
                 ]),
                 obj(vec![
@@ -353,7 +344,7 @@ macro_rules! common_tests {
             .unwrap_err();
             assert_eq!(
                 err.to_string(),
-                "unresolved reference\n  --> a: `missing`\n  --> b: `env:UNSET`"
+                "unresolved reference\n  --> a: `.missing`\n  --> b: `$ENV.UNSET`"
             );
         }
 
@@ -365,8 +356,8 @@ macro_rules! common_tests {
                         "bar",
                         obj(vec![("db", obj(vec![("host", s("h")), ("port", n(1))]))]),
                     ),
-                    ("foo", s("${bar}")),
-                    ("gone", s("${missing}")),
+                    ("foo", s("${.bar}")),
+                    ("gone", s("${.missing}")),
                 ]),
                 obj(vec![
                     ("foo", obj(vec![("db", obj(vec![("port", n(2))]))])),
@@ -400,15 +391,15 @@ macro_rules! common_tests {
             let out = fold(vec![
                 obj(vec![
                     ("bar", obj(vec![("a", n(1)), ("d", n(1))])),
-                    ("foo", obj(vec![("b", s("${bar}"))])),
-                    ("read", s("${foo.b.d}")),
-                    ("copy", s("${foo.b}")),
-                    ("alias", s("${bar}")),
-                    ("through", s("${alias.a}")),
+                    ("foo", obj(vec![("b", s("${.bar}"))])),
+                    ("read", s("${.foo.b.d}")),
+                    ("copy", s("${.foo.b}")),
+                    ("alias", s("${.bar}")),
+                    ("through", s("${.alias.a}")),
                 ]),
                 obj(vec![(
                     "foo",
-                    obj(vec![("b", obj(vec![("a", n(4))])), ("c", s("${foo.b.a}"))]),
+                    obj(vec![("b", obj(vec![("a", n(4))])), ("c", s("${.foo.b.a}"))]),
                 )]),
             ])
             .unwrap();
@@ -430,13 +421,13 @@ macro_rules! common_tests {
                 vec![
                     obj(vec![("foo", obj(vec![("x", n(1))]))]),
                     obj(vec![
-                        ("foo", s("${bar}")),
-                        ("bar", obj(vec![("child", s("${foo}"))])),
+                        ("foo", s("${.bar}")),
+                        ("bar", obj(vec![("child", s("${.foo}"))])),
                     ]),
                 ],
                 vec![
                     obj(vec![("a", obj(vec![("x", n(1))]))]),
-                    obj(vec![("a", s("${b}")), ("b", s("${a}"))]),
+                    obj(vec![("a", s("${.b}")), ("b", s("${.a}"))]),
                 ],
             ] {
                 assert!(matches!(fold(configs), Err(InterpError::Cycle(_))));
@@ -444,35 +435,32 @@ macro_rules! common_tests {
         }
 
         #[test]
-        fn environment_date_uses_the_input_format_and_embedded_digits_keep_their_spelling() {
+        fn environment_date_stays_text_and_embedded_digits_keep_their_spelling() {
             let out = interp_env(
                 obj(vec![
-                    ("date", s("${env:DATE}")),
-                    ("label", s("n=${env:DIGITS}")),
+                    ("date", s("${$ENV.DATE}")),
+                    ("label", s("n=${$ENV.DIGITS}")),
                 ]),
                 &[("DATE", "1979-05-27"), ("DIGITS", "01")],
             )
             .unwrap();
             let fields = out.as_object().unwrap();
-            let expected = match FORMAT {
-                InputFormat::Json => s("1979-05-27"),
-                InputFormat::Toml => Value::Datetime("1979-05-27".parse().unwrap()),
-            };
+            let expected = s("1979-05-27");
             assert_eq!(fields["date"], expected);
             assert_eq!(fields["label"], s("n=01"));
         }
 
         #[test]
-        fn environment_objects_merge_with_overrides_and_stay_terminal() {
+        fn object_overrides_environment_text() {
             let text = if FORMAT == InputFormat::Json {
-                r#"{"raw":"${missing}","other":"${missing}","port":1}"#
+                r#"{"raw":"${.missing}","other":"${.missing}","port":1}"#
             } else {
-                r#"{raw="${missing}", other="${missing}", port=1}"#
+                r#"{raw="${.missing}", other="${.missing}", port=1}"#
             };
             let env = StubEnv::new(&[("CONF", text)]);
             let out = fold_with(
                 vec![
-                    obj(vec![("conf", s("${env:CONF}"))]),
+                    obj(vec![("conf", s("${$ENV.CONF}"))]),
                     obj(vec![("conf", obj(vec![("port", n(2))]))]),
                 ],
                 None,
@@ -480,14 +468,7 @@ macro_rules! common_tests {
                 &env,
             )
             .unwrap();
-            assert_eq!(
-                out.as_object().unwrap()["conf"],
-                obj(vec![
-                    ("raw", s("${missing}")),
-                    ("other", s("${missing}")),
-                    ("port", n(2))
-                ])
-            );
+            assert_eq!(out.as_object().unwrap()["conf"], obj(vec![("port", n(2))]));
         }
 
         #[test]
@@ -495,7 +476,7 @@ macro_rules! common_tests {
             let context = obj(vec![("shared", obj(vec![("a", n(1)), ("b", n(1))]))]);
             let out = fold_with(
                 vec![
-                    obj(vec![("foo", s("${shared}"))]),
+                    obj(vec![("foo", s("${.shared}"))]),
                     obj(vec![("foo", obj(vec![("a", n(2))]))]),
                 ],
                 Some(&context),
@@ -510,7 +491,7 @@ macro_rules! common_tests {
 
         #[test]
         fn a_whole_string_reference_takes_the_referents_type() {
-            let doc = obj(vec![("p", n(8080)), ("port", s("${p}"))]);
+            let doc = obj(vec![("p", n(8080)), ("port", s("${.p}"))]);
             assert_eq!(
                 interp(doc).unwrap(),
                 obj(vec![("p", n(8080)), ("port", n(8080))])
@@ -522,7 +503,7 @@ macro_rules! common_tests {
             let doc = obj(vec![
                 ("host", s("db")),
                 ("p", n(8080)),
-                ("url", s("http://${host}:${p}/health")),
+                ("url", s("http://${.host}:${.p}/health")),
             ]);
             let out = interp(doc).unwrap();
             let map = out.as_object().expect("an object");
@@ -533,7 +514,7 @@ macro_rules! common_tests {
         fn an_embedded_float_keeps_its_point() {
             let doc = obj(vec![
                 ("v", FORMAT.parse_inline("1.0".into())),
-                ("tag", s("v${v}")),
+                ("tag", s("v${.v}")),
             ]);
             let out = interp(doc).unwrap();
             let map = out.as_object().expect("an object");
@@ -546,8 +527,8 @@ macro_rules! common_tests {
                 let value = FORMAT.parse_inline(spelling.into());
                 let doc = obj(vec![
                     ("v", value.clone()),
-                    ("tag", s("n=${v}")),
-                    ("whole", s("${v}")),
+                    ("tag", s("n=${.v}")),
+                    ("whole", s("${.v}")),
                 ]);
                 let out = interp(doc).unwrap();
                 let map = out.as_object().unwrap();
@@ -563,17 +544,17 @@ macro_rules! common_tests {
         }
 
         #[test]
-        fn whole_environment_literals_ignore_whitespace_but_embedded_text_and_fallbacks_keep_it() {
+        fn environment_strings_keep_whitespace() {
             let doc = obj(vec![
-                ("port", s("${env:PORT}")),
-                ("raw", s("n=${env:PORT}")),
-                ("fallback", s("${env:TEXT}")),
+                ("port", s("${$ENV.PORT}")),
+                ("raw", s("n=${$ENV.PORT}")),
+                ("fallback", s("${$ENV.TEXT}")),
             ]);
             let out = interp_env(doc, &[("PORT", " \t8080\r\n"), ("TEXT", " text\n")]).unwrap();
             assert_eq!(
                 out,
                 obj(vec![
-                    ("port", n(8080)),
+                    ("port", s(" \t8080\r\n")),
                     ("raw", s("n= \t8080\r\n")),
                     ("fallback", s(" text\n"))
                 ])
@@ -584,10 +565,10 @@ macro_rules! common_tests {
 
         #[test]
         fn dollar_dollar_escapes_to_one_dollar() {
-            let doc = obj(vec![("literal", s("$${NOT_A_REF}"))]);
+            let doc = obj(vec![("literal", s("$${.NOT_A_REF}"))]);
             assert_eq!(
                 interp(doc).unwrap(),
-                obj(vec![("literal", s("${NOT_A_REF}"))])
+                obj(vec![("literal", s("${.NOT_A_REF}"))])
             );
         }
 
@@ -599,7 +580,7 @@ macro_rules! common_tests {
 
         #[test]
         fn keys_are_not_interpolated() {
-            let doc = obj(vec![("a", s("x")), ("${a}", n(1))]);
+            let doc = obj(vec![("a", s("x")), ("${.a}", n(1))]);
             assert_eq!(interp(doc.clone()).unwrap(), doc);
         }
 
@@ -608,10 +589,10 @@ macro_rules! common_tests {
         #[test]
         fn references_resolve_transitively() {
             let doc = obj(vec![
-                ("a", s("${b}")),
-                ("b", s("${c}")),
+                ("a", s("${.b}")),
+                ("b", s("${.c}")),
                 ("c", s("deep")),
-                ("joined", s("<${a}>")),
+                ("joined", s("<${.a}>")),
             ]);
             assert_eq!(
                 interp(doc).unwrap(),
@@ -626,29 +607,29 @@ macro_rules! common_tests {
 
         #[test]
         fn a_forward_reference_resolves_like_a_backward_one() {
-            let forward = interp(obj(vec![("a", s("${b}")), ("b", s("v"))])).unwrap();
-            let backward = interp(obj(vec![("b", s("v")), ("a", s("${b}"))])).unwrap();
+            let forward = interp(obj(vec![("a", s("${.b}")), ("b", s("v"))])).unwrap();
+            let backward = interp(obj(vec![("b", s("v")), ("a", s("${.b}"))])).unwrap();
             assert_eq!(forward, obj(vec![("a", s("v")), ("b", s("v"))]));
             assert_eq!(backward, obj(vec![("b", s("v")), ("a", s("v"))]));
         }
 
         #[test]
         fn a_direct_cycle_is_reported_as_a_chain() {
-            let doc = obj(vec![("a", s("${b}")), ("b", s("${a}"))]);
+            let doc = obj(vec![("a", s("${.b}")), ("b", s("${.a}"))]);
             assert_eq!(err(doc), "reference cycle: `a` -> `b` -> `a`");
         }
 
         #[test]
         fn a_self_reference_is_a_cycle() {
             assert_eq!(
-                err(obj(vec![("a", s("${a}"))])),
+                err(obj(vec![("a", s("${.a}"))])),
                 "reference cycle: `a` -> `a`"
             );
         }
 
         #[test]
         fn a_cycle_through_a_container_names_every_hop() {
-            let doc = obj(vec![("a", obj(vec![("b", s("${a}"))]))]);
+            let doc = obj(vec![("a", obj(vec![("b", s("${.a}"))]))]);
             assert_eq!(err(doc), "reference cycle: `a` -> `a.b` -> `a`");
         }
 
@@ -660,9 +641,9 @@ macro_rules! common_tests {
                 ("host", s("db.internal")),
                 (
                     "primary",
-                    obj(vec![("host", s("${host}")), ("port", n(5432))]),
+                    obj(vec![("host", s("${.host}")), ("port", n(5432))]),
                 ),
-                ("replica", s("${primary}")),
+                ("replica", s("${.primary}")),
             ]);
             let out = interp(doc).unwrap();
             let map = out.as_object().expect("an object");
@@ -676,29 +657,29 @@ macro_rules! common_tests {
             let doc = obj(vec![
                 ("db", obj(vec![("host", s("x"))])),
                 ("xs", Value::Array(vec![n(1)])),
-                ("url", s("http://${db}/")),
-                ("tag", s("<${xs}>")),
+                ("url", s("http://${.db}/")),
+                ("tag", s("<${.xs}>")),
             ]);
             assert_eq!(
                 err(doc),
                 "reference cannot be rendered into a string\n\
-         \x20 --> url: `db` is an object\n\
-         \x20 --> tag: `xs` is an array"
+         \x20 --> url: `.db` is an object\n\
+         \x20 --> tag: `.xs` is an array"
             );
         }
 
         // --- environment ----------------------------------------------------------
 
         #[test]
-        fn env_is_typed_whole_string_and_raw_embedded() {
+        fn env_is_raw_whole_and_embedded() {
             let doc = obj(vec![
-                ("port", s("${env:PORT}")),
-                ("url", s("http://localhost:${env:PORT}/health")),
+                ("port", s("${$ENV.PORT}")),
+                ("url", s("http://localhost:${$ENV.PORT}/health")),
             ]);
             assert_eq!(
                 interp_env(doc, &[("PORT", "8080")]).unwrap(),
                 obj(vec![
-                    ("port", n(8080)),
+                    ("port", s("8080")),
                     ("url", s("http://localhost:8080/health")),
                 ])
             );
@@ -706,7 +687,7 @@ macro_rules! common_tests {
 
         #[test]
         fn an_embedded_variable_splices_its_raw_text() {
-            let doc = obj(vec![("v", s("[${env:V}]"))]);
+            let doc = obj(vec![("v", s("[${$ENV.V}]"))]);
             assert_eq!(
                 interp_env(doc, &[("V", "1.500")]).unwrap(),
                 obj(vec![("v", s("[1.500]"))])
@@ -715,34 +696,40 @@ macro_rules! common_tests {
 
         #[test]
         fn environment_values_are_not_rescanned() {
-            let doc = obj(vec![("x", s("secret")), ("v", s("${env:V}"))]);
+            let doc = obj(vec![("x", s("secret")), ("v", s("${$ENV.V}"))]);
             assert_eq!(
-                interp_env(doc, &[("V", "${x}")]).unwrap(),
-                obj(vec![("x", s("secret")), ("v", s("${x}"))])
+                interp_env(doc, &[("V", "${.x}")]).unwrap(),
+                obj(vec![("x", s("secret")), ("v", s("${.x}"))])
             );
         }
 
         #[test]
         fn an_unset_variable_is_unresolved() {
-            let doc = obj(vec![("port", s("${env:PORT}")), ("url", s("x${env:HOST}"))]);
+            let doc = obj(vec![
+                ("port", s("${$ENV.PORT}")),
+                ("url", s("x${$ENV.HOST}")),
+            ]);
             assert_eq!(
                 err(doc),
                 "unresolved reference\n\
-         \x20 --> port: `env:PORT`\n\
-         \x20 --> url: `env:HOST`"
+         \x20 --> port: `$ENV.PORT`\n\
+         \x20 --> url: `$ENV.HOST`"
             );
         }
 
         #[test]
         fn a_colon_in_a_key_is_not_a_namespace() {
-            let doc = obj(vec![("a:b", n(1)), ("v", s("${a:b}"))]);
+            let doc = obj(vec![("a:b", n(1)), ("v", s("${.[\"a:b\"]}"))]);
             assert_eq!(interp(doc).unwrap(), obj(vec![("a:b", n(1)), ("v", n(1))]));
         }
 
         #[test]
         fn a_dotted_path_with_a_colon_reports_as_a_key() {
-            let doc = obj(vec![("v", s("${db.host:port}"))]);
-            assert_eq!(err(doc), "unresolved reference\n  --> v: `db.host:port`");
+            let doc = obj(vec![("v", s("${.db[\"host:port\"]}"))]);
+            assert_eq!(
+                err(doc),
+                "unresolved reference\n  --> v: `.db[\"host:port\"]`"
+            );
         }
 
         // --- problems -------------------------------------------------------------
@@ -750,14 +737,14 @@ macro_rules! common_tests {
         #[test]
         fn missing_keys_are_collected_with_their_paths() {
             let doc = obj(vec![
-                ("server", obj(vec![("url", s("${db.hostname}"))])),
-                ("tags", Value::Array(vec![s("${env:REGION}")])),
+                ("server", obj(vec![("url", s("${.db.hostname}"))])),
+                ("tags", Value::Array(vec![s("${$ENV.REGION}")])),
             ]);
             assert_eq!(
                 err(doc),
                 "unresolved reference\n\
-         \x20 --> server.url: `db.hostname`\n\
-         \x20 --> tags[0]: `env:REGION`"
+         \x20 --> server.url: `.db.hostname`\n\
+         \x20 --> tags[0]: `$ENV.REGION`"
             );
         }
 
@@ -766,8 +753,8 @@ macro_rules! common_tests {
             let doc = obj(vec![
                 ("a", s("${b")),
                 ("b", s("${}")),
-                ("c", s("${env:}")),
-                ("d", s("${x..y}")),
+                ("c", s("${$ENV[\"\"]}")),
+                ("d", s("${.x..y}")),
                 ("e", s("${p${}}")),
             ]);
             assert_eq!(
@@ -775,9 +762,9 @@ macro_rules! common_tests {
                 "invalid reference\n\
          \x20 --> a: unterminated `${` at offset 0\n\
          \x20 --> b: empty reference `${}`\n\
-         \x20 --> c: empty variable name in `${env:}`\n\
-         \x20 --> d: empty segment in reference `${x..y}`\n\
-         \x20 --> e: empty reference `${}`"
+         \x20 --> c: invalid environment variable name in expression ${$ENV[\"\"]}\n\
+         \x20 --> d: invalid jq syntax in expression ${.x..y}\n\
+         \x20 --> e: invalid jq syntax in expression ${p${}}"
             );
         }
 
@@ -786,48 +773,48 @@ macro_rules! common_tests {
             let doc = obj(vec![
                 ("db", obj(vec![("host", s("x"))])),
                 ("bad", s("${}")),
-                ("gone", s("${nope}")),
-                ("url", s("http://${db}/")),
+                ("gone", s("${.nope}")),
+                ("url", s("http://${.db}/")),
             ]);
             assert_eq!(
                 err(doc),
                 "invalid reference\n\
          \x20 --> bad: empty reference `${}`\n\
          unresolved reference\n\
-         \x20 --> gone: `nope`\n\
+         \x20 --> gone: `.nope`\n\
          reference cannot be rendered into a string\n\
-         \x20 --> url: `db` is an object"
+         \x20 --> url: `.db` is an object"
             );
         }
 
         #[test]
         fn problems_in_one_string_are_collected() {
-            let doc = obj(vec![("value", s("${before} ${} ${after}"))]);
+            let doc = obj(vec![("value", s("${.before} ${} ${.after}"))]);
             assert_eq!(
                 err(doc),
                 "invalid reference\n\
          \x20 --> value: empty reference `${}`\n\
          unresolved reference\n\
-         \x20 --> value: `before`\n\
-         \x20 --> value: `after`"
+         \x20 --> value: `.before`\n\
+         \x20 --> value: `.after`"
             );
         }
 
         #[test]
         fn a_problem_is_reported_once_per_site() {
             let doc = obj(vec![
-                ("a", s("${gone}")),
-                ("b", s("${a}")),
-                ("c", s("${a}")),
+                ("a", s("${.gone}")),
+                ("b", s("${.a}")),
+                ("c", s("${.a}")),
             ]);
-            assert_eq!(err(doc), "unresolved reference\n  --> a: `gone`");
+            assert_eq!(err(doc), "unresolved reference\n  --> a: `.gone`");
         }
 
         #[test]
         fn an_empty_variable_name_is_syntax_not_a_lookup() {
             assert_eq!(
-                err_env(obj(vec![("a", s("${env:}"))]), &[("", "x")]),
-                "invalid reference\n  --> a: empty variable name in `${env:}`"
+                err_env(obj(vec![("a", s("${$ENV[\"\"]}"))]), &[("", "x")]),
+                "invalid reference\n  --> a: invalid environment variable name in expression ${$ENV[\"\"]}"
             );
         }
 
@@ -837,7 +824,10 @@ macro_rules! common_tests {
         fn references_resolve_inside_arrays() {
             let doc = obj(vec![
                 ("region", s("eu")),
-                ("tags", Value::Array(vec![s("${region}"), s("a-${region}")])),
+                (
+                    "tags",
+                    Value::Array(vec![s("${.region}"), s("a-${.region}")]),
+                ),
             ]);
             assert_eq!(
                 interp(doc).unwrap(),
@@ -853,7 +843,7 @@ macro_rules! common_tests {
             let doc = obj(vec![
                 ("zebra", n(1)),
                 ("apple", n(2)),
-                ("middle", s("${zebra}")),
+                ("middle", s("${.zebra}")),
             ]);
             let out = interp(doc).unwrap();
             let map = out.as_object().expect("an object");
@@ -866,7 +856,7 @@ macro_rules! common_tests {
         fn a_whole_string_indexed_reference_takes_the_elements_type() {
             let doc = obj(vec![
                 ("tags", Value::Array(vec![n(8080)])),
-                ("port", s("${tags[0]}")),
+                ("port", s("${.tags[0]}")),
             ]);
             assert_eq!(
                 interp(doc).unwrap(),
@@ -884,7 +874,7 @@ macro_rules! common_tests {
                     "servers",
                     Value::Array(vec![obj(vec![("host", s("a")), ("port", n(1))])]),
                 ),
-                ("url", s("http://${servers[0].host}:${servers[0].port}")),
+                ("url", s("http://${.servers[0].host}:${.servers[0].port}")),
             ]);
             let out = interp(doc).unwrap();
             let map = out.as_object().expect("an object");
@@ -897,9 +887,9 @@ macro_rules! common_tests {
                 ("host", s("db.internal")),
                 (
                     "servers",
-                    Value::Array(vec![obj(vec![("host", s("${host}")), ("port", n(5432))])]),
+                    Value::Array(vec![obj(vec![("host", s("${.host}")), ("port", n(5432))])]),
                 ),
-                ("primary", s("${servers[0]}")),
+                ("primary", s("${.servers[0]}")),
             ]);
             let out = interp(doc).unwrap();
             let map = out.as_object().expect("an object");
@@ -911,11 +901,11 @@ macro_rules! common_tests {
         fn an_embedded_element_container_is_rejected() {
             let doc = obj(vec![
                 ("servers", Value::Array(vec![obj(vec![("host", s("x"))])])),
-                ("url", s("http://${servers[0]}/")),
+                ("url", s("http://${.servers[0]}/")),
             ]);
             assert_eq!(
                 err(doc),
-                "reference cannot be rendered into a string\n  --> url: `servers[0]` is an object"
+                "reference cannot be rendered into a string\n  --> url: `.servers[0]` is an object"
             );
         }
 
@@ -923,27 +913,27 @@ macro_rules! common_tests {
         fn an_out_of_range_index_is_unresolved() {
             let doc = obj(vec![
                 ("tags", Value::Array(vec![n(1)])),
-                ("t", s("${tags[9]}")),
+                ("t", s("${.tags[9]}")),
             ]);
-            assert_eq!(err(doc), "unresolved reference\n  --> t: `tags[9]`");
+            assert_eq!(err(doc), "unresolved reference\n  --> t: `.tags[9]`");
         }
 
         #[test]
         fn a_malformed_index_is_a_syntax_problem() {
-            let doc = obj(vec![("a", s("${tags[x]}")), ("b", s("${tags[]}"))]);
+            let doc = obj(vec![("a", s("${.tags[x]}")), ("b", s("${.tags[]}"))]);
             assert_eq!(
                 err(doc),
                 "invalid reference\n\
-         \x20 --> a: malformed index in reference `${tags[x]}`\n\
-         \x20 --> b: malformed index in reference `${tags[]}`"
+         \x20 --> a: unknown filter (use .key for a document key) in expression ${.tags[x]}\n\
+         \x20 --> b: unsupported path step in expression ${.tags[]}"
             );
         }
 
         #[test]
         fn a_cycle_through_an_array_names_the_index() {
             let doc = obj(vec![
-                ("a", s("${b[0]}")),
-                ("b", Value::Array(vec![s("${a}")])),
+                ("a", s("${.b[0]}")),
+                ("b", Value::Array(vec![s("${.a}")])),
             ]);
             assert_eq!(err(doc), "reference cycle: `a` -> `b[0]` -> `a`");
         }
@@ -953,7 +943,7 @@ macro_rules! common_tests {
             let doc = obj(vec![
                 ("a", Value::Array(vec![s("elem")])),
                 ("a[0]", s("weird key")),
-                ("v", s("${a[0]}")),
+                ("v", s("${.a[0]}")),
             ]);
             let out = interp(doc).unwrap();
             let map = out.as_object().expect("an object");
@@ -979,13 +969,13 @@ macro_rules! common_tests {
         }
 
         #[test]
-        fn a_nested_reference_selects_by_key() {
+        fn a_dynamic_path_selects_by_key() {
             let doc = with(
                 regions(),
                 vec![
                     ("region", s("eu")),
-                    ("e", s("${regions.${region}.endpoint}")),
-                    ("url", s("https://${regions.${region}.endpoint}/")),
+                    ("e", s("${.regions[.region].endpoint}")),
+                    ("url", s("https://${.regions[.region].endpoint}/")),
                 ],
             );
             let out = interp(doc).unwrap();
@@ -995,40 +985,44 @@ macro_rules! common_tests {
         }
 
         #[test]
-        fn a_nested_reference_selects_by_environment() {
+        fn a_dynamic_path_selects_by_environment() {
             let doc = with(
                 obj(vec![(
                     "databases",
                     obj(vec![("prod", obj(vec![("host", s("p"))]))]),
                 )]),
-                vec![("db", s("${databases.${env:STAGE}}"))],
+                vec![("db", s("${.databases[$ENV.STAGE]}"))],
             );
             let out = interp_env(doc, &[("STAGE", "prod")]).unwrap();
             assert_eq!(out.as_object().unwrap()["db"], obj(vec![("host", s("p"))]));
         }
 
         #[test]
-        fn a_nested_environment_name_is_expanded() {
-            let doc = obj(vec![("name", s("PORT")), ("p", s("${env:${name}}"))]);
+        fn a_dynamic_environment_name_is_resolved() {
+            let doc = obj(vec![("name", s("PORT")), ("p", s("${$ENV[.name]}"))]);
             let out = interp_env(doc, &[("PORT", "80")]).unwrap();
-            assert_eq!(out.as_object().unwrap()["p"], n(80));
+            assert_eq!(out.as_object().unwrap()["p"], s("80"));
         }
 
         #[test]
-        fn a_spliced_value_may_cover_several_segments() {
+        fn a_dynamic_key_is_one_literal_segment() {
             let doc = with(
                 regions(),
-                vec![("r", s("regions.eu")), ("e", s("${${r}.endpoint}"))],
+                vec![
+                    ("regions.eu", obj(vec![("endpoint", s("eu.example"))])),
+                    ("r", s("regions.eu")),
+                    ("e", s("${.[.r].endpoint}")),
+                ],
             );
             let out = interp(doc).unwrap();
             assert_eq!(out.as_object().unwrap()["e"], s("eu.example"));
         }
 
         #[test]
-        fn a_nested_whole_string_reference_merges_as_its_referent() {
+        fn a_dynamic_whole_string_reference_merges_as_its_referent() {
             let doc = with(
                 regions(),
-                vec![("region", s("eu")), ("pick", s("${regions.${region}}"))],
+                vec![("region", s("eu")), ("pick", s("${.regions[.region]}"))],
             );
             let over = obj(vec![("pick", obj(vec![("extra", n(1))]))]);
             let out = fold(vec![doc, over]).unwrap();
@@ -1044,7 +1038,7 @@ macro_rules! common_tests {
                 regions(),
                 vec![
                     ("region", s("eu")),
-                    ("e", s("${regions.${region}.endpoint}")),
+                    ("e", s("${.regions[.region].endpoint}")),
                 ],
             );
             let over = obj(vec![("region", s("us"))]);
@@ -1053,37 +1047,37 @@ macro_rules! common_tests {
         }
 
         #[test]
-        fn a_container_or_null_in_a_hole_is_not_stringifiable() {
-            let doc = obj(vec![("o", obj(vec![])), ("t", s("${a.${o}}"))]);
+        fn an_object_is_not_a_key() {
+            let doc = obj(vec![("o", obj(vec![])), ("t", s("${.a[.o]}"))]);
             assert_eq!(
                 err(doc),
-                "reference cannot be rendered into a string\n  --> t: `o` is an object"
+                "invalid reference\n  --> t: expected a string key or integer index in expression ${.a[.o]}"
             );
         }
 
         #[test]
         fn an_unresolved_inner_reference_is_reported_once() {
-            for text in ["${a.${missing}}", "x ${a.${missing}}"] {
+            for text in ["${.a[.missing]}", "x ${.a[.missing]}"] {
                 assert_eq!(
                     err(obj(vec![("t", s(text))])),
-                    "unresolved reference\n  --> t: `missing`"
+                    "unresolved reference\n  --> t: `.a[.missing]`"
                 );
             }
         }
 
         #[test]
-        fn the_expanded_body_reports_the_path_looked_up() {
-            let doc = obj(vec![("k", s("x")), ("t", s("${a.${k}}"))]);
-            assert_eq!(err(doc), "unresolved reference\n  --> t: `a.x`");
+        fn a_dynamic_path_reports_the_expression() {
+            let doc = obj(vec![("k", s("x")), ("t", s("${.a[.k]}"))]);
+            assert_eq!(err(doc), "unresolved reference\n  --> t: `.a[.k]`");
         }
 
         #[test]
-        fn an_escaped_dollar_in_a_nested_body_is_a_literal_key() {
+        fn dollars_in_quoted_keys_are_literal() {
             let doc = obj(vec![
                 ("a$b", s("dollar")),
                 ("a${b", s("brace")),
-                ("x", s("${a$$b}")),
-                ("y", s("${a$${b}")),
+                ("x", s("${.[\"a$b\"]}")),
+                ("y", s("${.[\"a${b\"]}")),
             ]);
             let out = interp(doc).unwrap();
             let map = out.as_object().unwrap();
@@ -1095,33 +1089,30 @@ macro_rules! common_tests {
         fn a_failed_inner_reference_is_reported_once_whatever_the_order() {
             for entries in [
                 vec![
-                    ("selector", s("${missing}")),
-                    ("result", s("${root.${selector}}")),
+                    ("selector", s("${.missing}")),
+                    ("result", s("${.root[.selector]}")),
                 ],
                 vec![
-                    ("result", s("${root.${selector}}")),
-                    ("selector", s("${missing}")),
+                    ("result", s("${.root[.selector]}")),
+                    ("selector", s("${.missing}")),
                 ],
             ] {
                 assert_eq!(
                     err(obj(entries)),
-                    "unresolved reference\n  --> selector: `missing`"
+                    "unresolved reference\n  --> selector: `.missing`"
                 );
             }
         }
 
         #[test]
         fn excessive_nesting_is_a_syntax_problem() {
-            let text = format!("{}a{}", "${".repeat(11), "}".repeat(11));
-            assert_eq!(
-                err(obj(vec![("t", s(&text))])),
-                "invalid reference\n  --> t: references nested deeper than 10 levels at offset 0"
-            );
+            let text = format!("${{{}.a{}}}", "(".repeat(33), ")".repeat(33));
+            assert!(err(obj(vec![("t", s(&text))])).contains("nesting limit"));
         }
 
         #[test]
-        fn a_nested_self_reference_is_a_cycle() {
-            let doc = obj(vec![("a", s("${${a}}"))]);
+        fn a_dynamic_self_reference_is_a_cycle() {
+            let doc = obj(vec![("a", s("${.[.a]}"))]);
             assert!(err(doc).starts_with("reference cycle"));
         }
     };
@@ -1133,18 +1124,18 @@ mod json {
     common_tests!();
 
     #[test]
-    fn a_null_in_a_nested_hole_is_not_stringifiable() {
-        let doc = obj(vec![("z", Value::Null), ("t", s("${a.${z}}"))]);
+    fn null_is_not_a_key() {
+        let doc = obj(vec![("z", Value::Null), ("t", s("${.a[.z]}"))]);
         assert_eq!(
             err(doc),
-            "reference cannot be rendered into a string\n  --> t: `z` is a null"
+            "invalid reference\n  --> t: expected a string key or integer index in expression ${.a[.z]}"
         );
     }
     #[test]
     fn context_preserves_unsigned_integers_and_null_precedence() {
         let parse = |text: &str| FORMAT.parse_document(text).unwrap();
         let doc = parse(
-            r#"{"value": null, "copy": "${value}", "big": "${big_value}", "nested": "${value.child}", "null": "${null_value}"}"#,
+            r#"{"value": null, "copy": "${.value}", "big": "${.big_value}", "nested": "${.value.child}", "null": "${.null_value}"}"#,
         );
         let context = parse(
             r#"{"value": {"child": 4}, "big_value": 18446744073709551615, "null_value": null}"#,
@@ -1159,15 +1150,15 @@ mod json {
     }
     #[test]
     fn an_embedded_null_reference_is_rejected() {
-        let doc = obj(vec![("n", Value::Null), ("t", s("[${n}]"))]);
+        let doc = obj(vec![("n", Value::Null), ("t", s("[${.n}]"))]);
         assert_eq!(
             err(doc),
-            "reference cannot be rendered into a string\n  --> t: `n` is a null"
+            "reference cannot be rendered into a string\n  --> t: `.n` is a null"
         );
     }
     #[test]
     fn a_whole_string_null_reference_is_an_ordinary_null() {
-        let doc = obj(vec![("n", Value::Null), ("copy", s("${n}"))]);
+        let doc = obj(vec![("n", Value::Null), ("copy", s("${.n}"))]);
         assert_eq!(
             interp(doc).unwrap(),
             obj(vec![("n", Value::Null), ("copy", Value::Null)])
@@ -1182,7 +1173,7 @@ mod toml {
     #[test]
     fn context_preserves_native_datetimes_and_nonfinite_floats() {
         let doc = FORMAT
-            .parse_document("date = '${day}'\nfloat = '${infinite}'\n")
+            .parse_document("date = '${.day}'\nfloat = '${.infinite}'\n")
             .unwrap();
         let context = FORMAT
             .parse_document("day = 1979-05-27\ninfinite = inf\n")
@@ -1201,8 +1192,8 @@ mod toml {
     fn a_datetime_splices_as_its_source_spelling() {
         let doc = obj(vec![
             ("d", FORMAT.parse_inline("1979-05-27T07:32:00Z".into())),
-            ("stamp", s("at ${d}")),
-            ("copy", s("${d}")),
+            ("stamp", s("at ${.d}")),
+            ("copy", s("${.d}")),
         ]);
         let out = interp(doc).unwrap();
         let map = out.as_object().expect("an object");
@@ -1220,7 +1211,7 @@ mod toml {
                 "dates",
                 Value::Array(vec![FORMAT.parse_inline("1979-05-27T07:32:00Z".into())]),
             ),
-            ("stamp", s("${dates[0]}")),
+            ("stamp", s("${.dates[0]}")),
         ]);
         let out = interp(doc).unwrap();
         let map = out.as_object().expect("an object");

@@ -18,7 +18,7 @@
 //! assert_eq!(worker["retries"], Value::Integer(3));
 //! ```
 //!
-//! For references such as `${defaults}`, pass all layers to [`merge_configs`]
+//! For references such as `${.defaults}`, pass all layers to [`merge_configs`]
 //! with [`InterpolationOptions`]. This lets a later layer override individual
 //! fields of a referenced table. See the [guide](https://binado.github.io/knf/interpolation.html)
 //! for an example or [knf-convert](https://docs.rs/knf-convert/) to load files.

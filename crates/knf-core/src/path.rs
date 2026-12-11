@@ -23,7 +23,7 @@ pub enum PathError {
 /// Why text or keys are not a [`RefPath`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RefPathError {
-    /// The path is empty (`=1`, an empty `${...}` body, an empty vec).
+    /// The path is empty (`=1`, an empty vec).
     #[error("empty path")]
     EmptyPath,
     /// A path segment is empty (`a..b`, `.a`, `a.`).

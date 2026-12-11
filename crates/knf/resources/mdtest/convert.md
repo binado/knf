@@ -10,7 +10,7 @@
 [db]
 ports=[80, 81]
 started=2024-01-01
-copy='${db.started}'
+copy='${.db.started}'
 ```
 
 `prod.toml`:
@@ -41,7 +41,7 @@ warning: conversion was lossy; rerun with --strict to find the affected keys
 `base.json`:
 
 ```json
-{"db":{"ports":[80,81],"id":null,"copy":"${db.id}"}}
+{"db":{"ports":[80,81],"id":null,"copy":"${.db.id}"}}
 ```
 
 `prod.json`:
@@ -490,28 +490,28 @@ fallback = " text "
 quoted = " text "
 ```
 
-### Environment values share inline typing and remain terminal
+### Environment values stay strings and remain terminal
 
 `a.toml`:
 
 ```toml
-day = '${env:KNF_TEST_DAY}'
-null = '${env:KNF_TEST_NULL}'
-raw = 'x:${env:KNF_TEST_DAY}'
-terminal = '${env:KNF_TEST_TERMINAL}'
+day = '${$ENV.KNF_TEST_DAY}'
+null = '${$ENV.KNF_TEST_NULL}'
+raw = 'x:${$ENV.KNF_TEST_DAY}'
+terminal = '${$ENV.KNF_TEST_TERMINAL}'
 ```
 
 ```console
-$ KNF_TEST_DAY=1979-05-27 KNF_TEST_NULL=null KNF_TEST_TERMINAL='${missing}' knf a.toml --interpolate
+$ KNF_TEST_DAY=1979-05-27 KNF_TEST_NULL=null KNF_TEST_TERMINAL='${.missing}' knf a.toml --interpolate
 ```
 
 `stdout`:
 
 ```text
-day = 1979-05-27
+day = "1979-05-27"
 null = "null"
 raw = "x:1979-05-27"
-terminal = "${missing}"
+terminal = "${.missing}"
 ```
 
 ## An empty key is quoted in a conversion error

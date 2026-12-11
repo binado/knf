@@ -3,7 +3,7 @@
 use std::fmt;
 
 use super::scan::ScanError;
-use crate::{RefPathError, Seg, ValueKind, render_path};
+use crate::{Seg, ValueKind, render_path};
 
 /// Why interpolation failed: every problem found, or a single cycle.
 #[derive(Debug)]
@@ -117,7 +117,7 @@ pub enum ProblemKind {
     Syntax(Syntax),
     /// A missing key or unset environment variable.
     Unresolved { reference: String },
-    /// A container or null in embedded position: `url = "http://${db}/"`.
+    /// A container or null in embedded position: `url = "http://${.db}/"`.
     NotStringifiable { reference: String, kind: ValueKind },
 }
 
@@ -147,20 +147,9 @@ pub enum Syntax {
     /// Rejected while delimiting `${...}`.
     #[error(transparent)]
     Scan(#[from] ScanError),
-    /// `${env:}`.
-    #[error("empty variable name in `${{env:}}`")]
-    EmptyEnvName,
-    /// A body that is not a path: `${a..b}`, `${servers[x]}`.
-    #[error("{} in reference `${{{body}}}`", defect(error))]
-    Path { body: String, error: RefPathError },
-}
-
-fn defect(error: &RefPathError) -> &'static str {
-    match error {
-        // A body is only empty when a nested reference expands to `""`.
-        RefPathError::EmptyPath | RefPathError::EmptySegment { .. } => "empty segment",
-        RefPathError::BadIndex { .. } => "malformed index",
-    }
+    /// An invalid or unsupported expression.
+    #[error("{message} in expression ${{{body}}}")]
+    Expression { body: String, message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,22 +276,6 @@ mod tests {
             report(vec![problem]),
             "unresolved reference\n  --> settings.url (context): `missing`"
         );
-    }
-
-    #[test]
-    fn path_syntax_names_the_defect() {
-        for (body, want) in [
-            ("a..b", "empty segment in reference `${a..b}`"),
-            ("", "empty segment in reference `${}`"),
-            ("a[x]", "malformed index in reference `${a[x]}`"),
-        ] {
-            let error = body.parse::<crate::RefPath>().unwrap_err();
-            let syntax = Syntax::Path {
-                body: body.into(),
-                error,
-            };
-            assert_eq!(syntax.to_string(), want);
-        }
     }
 
     #[test]

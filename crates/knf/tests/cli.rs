@@ -249,7 +249,7 @@ fn exec_survives_sigint_and_cleans_snapshot() {
 #[cfg(unix)]
 #[test]
 fn exec_does_not_launch_after_merge_error() {
-    let dir = tree(&[("base.json", r#"{"value":"${missing}"}"#)]);
+    let dir = tree(&[("base.json", r#"{"value":"${.missing}"}"#)]);
     knf(&dir)
         .args([
             "base.json",

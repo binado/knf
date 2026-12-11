@@ -163,7 +163,7 @@ max = 9
 ### Glob, inline configs and interpolation compose
 
 ```console
-$ knf base.toml --shallow 'db.*' -c 'db.pool={max=9}' -c 'copy=${db.pool}' --interpolate
+$ knf base.toml --shallow 'db.*' -c 'db.pool={max=9}' -c 'copy=${.db.pool}' --interpolate
 ```
 
 `stdout`:

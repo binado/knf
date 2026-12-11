@@ -6,10 +6,10 @@
 
 ```toml
 root = "/srv"
-data_dir = "${root}/data"
-port = "${env:KNF_TEST_PORT}"
-url = "http://localhost:${env:KNF_TEST_PORT}/health"
-literal = "$${NOT_A_REF}"
+data_dir = "${.root}/data"
+port = "${$ENV.KNF_TEST_PORT}"
+url = "http://localhost:${$ENV.KNF_TEST_PORT}/health"
+literal = "$${.NOT_A_REF}"
 ```
 
 ### References pass through without the flag
@@ -22,10 +22,10 @@ $ KNF_TEST_PORT=8080 knf f.toml
 
 ```text
 root = "/srv"
-data_dir = "${root}/data"
-port = "${env:KNF_TEST_PORT}"
-url = "http://localhost:${env:KNF_TEST_PORT}/health"
-literal = "$${NOT_A_REF}"
+data_dir = "${.root}/data"
+port = "${$ENV.KNF_TEST_PORT}"
+url = "http://localhost:${$ENV.KNF_TEST_PORT}/health"
+literal = "$${.NOT_A_REF}"
 ```
 
 ### Interpolate resolves documents and the environment
@@ -39,9 +39,9 @@ $ KNF_TEST_PORT=8080 knf f.toml --interpolate
 ```text
 root = "/srv"
 data_dir = "/srv/data"
-port = 8080
+port = "8080"
 url = "http://localhost:8080/health"
-literal = "${NOT_A_REF}"
+literal = "${.NOT_A_REF}"
 ```
 
 ## Whole-string references keep the referent's type
@@ -49,7 +49,7 @@ literal = "${NOT_A_REF}"
 `f.json`:
 
 ```json
-{"p":8080,"db":{"host":"local"},"port":"${p}","alias":"${db}","label":"port ${p}"}
+{"p":8080,"db":{"host":"local"},"port":"${.p}","alias":"${.db}","label":"port ${.p}"}
 ```
 
 ```console
@@ -62,12 +62,12 @@ $ knf f.json --interpolate --compact
 {"p":8080,"db":{"host":"local"},"port":8080,"alias":{"host":"local"},"label":"port 8080"}
 ```
 
-## Nested references select a subtree from the environment
+## A dynamic key selects a subtree using the environment
 
 `f.toml`:
 
 ```toml
-db = "${databases.${env:KNF_TEST_STAGE}}"
+db = "${.databases[$ENV.KNF_TEST_STAGE]}"
 
 [databases.dev]
 host = "localhost"
@@ -93,12 +93,12 @@ host = "localhost"
 host = "db.example"
 ```
 
-## An unresolved nested reference names the looked-up path
+## An unresolved dynamic path reports the expression
 
 `a.json`:
 
 ```json
-{"stage":"qa","db":"${databases.${stage}}"}
+{"stage":"qa","db":"${.databases[.stage]}"}
 ```
 
 ```console
@@ -110,8 +110,8 @@ $ knf a.json -i
 
 ```text
 error: unresolved reference
-  --> db: `databases.qa`
-help: `${key.path}` names a key in the merged document, `${env:NAME}` an environment variable
+  --> db: `.databases[.stage]`
+help: `${.key.path}` names a key in the merged document, `${$ENV.NAME}` an environment variable
 help: drop --interpolate to pass `${...}` through untouched
 ```
 
@@ -120,7 +120,7 @@ help: drop --interpolate to pass `${...}` through untouched
 `f.json`:
 
 ```json
-{"servers":[{"host":"a","port":5432}],"url":"http://${servers[0].host}:${servers[0].port}","primary":"${servers[0]}"}
+{"servers":[{"host":"a","port":5432}],"url":"http://${.servers[0].host}:${.servers[0].port}","primary":"${.servers[0]}"}
 ```
 
 ```console
@@ -138,7 +138,7 @@ $ knf f.json --interpolate --compact
 `base.json`:
 
 ```json
-{"host":"local","url":"http://${host}/"}
+{"host":"local","url":"http://${.host}/"}
 ```
 
 `prod.json`:
@@ -166,7 +166,7 @@ $ knf base.json prod.json --interpolate --compact
 ```
 
 ```console
-$ knf f.json -c 'data=${root}/data' --interpolate --compact
+$ knf f.json -c 'data=${.root}/data' --interpolate --compact
 ```
 
 `stdout`:
@@ -180,7 +180,7 @@ $ knf f.json -c 'data=${root}/data' --interpolate --compact
 `f.json`:
 
 ```json
-{"n":null,"copy":"${n}"}
+{"n":null,"copy":"${.n}"}
 ```
 
 ```console
@@ -203,7 +203,7 @@ a = 1
 d = 1
 
 [foo]
-b = "${bar}"
+b = "${.bar}"
 ```
 
 `over.toml`:
@@ -280,7 +280,7 @@ a = 4
 `f.json`:
 
 ```json
-{"server":{"url":"${db.hostname}"},"tags":["${env:KNF_TEST_REGION}"]}
+{"server":{"url":"${.db.hostname}"},"tags":["${$ENV.KNF_TEST_REGION}"]}
 ```
 
 ```console
@@ -292,9 +292,9 @@ $ knf f.json --interpolate
 
 ```text
 error: unresolved reference
-  --> server.url: `db.hostname`
-  --> tags[0]: `env:KNF_TEST_REGION`
-help: `${key.path}` names a key in the merged document, `${env:NAME}` an environment variable
+  --> server.url: `.db.hostname`
+  --> tags[0]: `$ENV.KNF_TEST_REGION`
+help: `${.key.path}` names a key in the merged document, `${$ENV.NAME}` an environment variable
 help: drop --interpolate to pass `${...}` through untouched
 ```
 
@@ -303,7 +303,7 @@ help: drop --interpolate to pass `${...}` through untouched
 `f.json`:
 
 ```json
-{"db":{"host":"x"},"xs":[1],"url":"http://${db}/","tag":"<${xs}>"}
+{"db":{"host":"x"},"xs":[1],"url":"http://${.db}/","tag":"<${.xs}>"}
 ```
 
 ```console
@@ -315,8 +315,8 @@ $ knf f.json --interpolate
 
 ```text
 error: reference cannot be rendered into a string
-  --> url: `db` is an object
-  --> tag: `xs` is an array
+  --> url: `.db` is an object
+  --> tag: `.xs` is an array
 help: an object or array reference must be the whole string, not embedded in one
 ```
 
@@ -325,7 +325,7 @@ help: an object or array reference must be the whole string, not embedded in one
 `f.json`:
 
 ```json
-{"a":"${b","c":"${missing} ${}","d":"${env:}","e":"${x..y}"}
+{"a":"${b","c":"${.missing} ${}","d":"${env:}","e":"${.x..y}"}
 ```
 
 ```console
@@ -339,12 +339,12 @@ $ knf f.json --interpolate
 error: invalid reference
   --> a: unterminated `${` at offset 0
   --> c: empty reference `${}`
-  --> d: empty variable name in `${env:}`
-  --> e: empty segment in reference `${x..y}`
+  --> d: use $ENV.NAME for environment variables in expression ${env:}
+  --> e: invalid jq syntax in expression ${.x..y}
 unresolved reference
-  --> c: `missing`
-help: a reference is `${key.path}` (with `[n]` for array elements) or `${env:NAME}`; write `$$` for a literal `$`
-help: `${key.path}` names a key in the merged document, `${env:NAME}` an environment variable
+  --> c: `.missing`
+help: use jq expressions such as `${.key.path}` or `${$ENV.NAME}` and write `$$` for a literal `$`
+help: `${.key.path}` names a key in the merged document, `${$ENV.NAME}` an environment variable
 help: drop --interpolate to pass `${...}` through untouched
 ```
 
@@ -353,7 +353,7 @@ help: drop --interpolate to pass `${...}` through untouched
 `f.json`:
 
 ```json
-{"tags":["a"],"t":"${tags[x]}"}
+{"tags":["a"],"t":"${.tags[x]}"}
 ```
 
 ```console
@@ -365,8 +365,8 @@ $ knf f.json --interpolate
 
 ```text
 error: invalid reference
-  --> t: malformed index in reference `${tags[x]}`
-help: a reference is `${key.path}` (with `[n]` for array elements) or `${env:NAME}`; write `$$` for a literal `$`
+  --> t: unknown filter (use .key for a document key) in expression ${.tags[x]}
+help: use jq expressions such as `${.key.path}` or `${$ENV.NAME}` and write `$$` for a literal `$`
 help: drop --interpolate to pass `${...}` through untouched
 ```
 
@@ -375,7 +375,7 @@ help: drop --interpolate to pass `${...}` through untouched
 `f.json`:
 
 ```json
-{"a":"${b}","b":"${c}","c":"${a}"}
+{"a":"${.b}","b":"${.c}","c":"${.a}"}
 ```
 
 ```console
@@ -398,9 +398,9 @@ it adds no report of its own.
 `bug.toml`:
 
 ```toml
-a = "${x.k}"
-b = "${t.${x}}"
-x = "${missing}"
+a = "${.x.k}"
+b = "${.t[.x]}"
+x = "${.missing}"
 ```
 
 ```console
@@ -412,8 +412,35 @@ $ knf bug.toml -i
 
 ```text
 error: unresolved reference
-  --> x: `missing`
-  --> a: `x.k`
-help: `${key.path}` names a key in the merged document, `${env:NAME}` an environment variable
+  --> x: `.missing`
+  --> a: `.x.k`
+help: `${.key.path}` names a key in the merged document, `${$ENV.NAME}` an environment variable
 help: drop --interpolate to pass `${...}` through untouched
+```
+
+## Compute values against the final configuration
+
+`jobs.toml`:
+
+```toml
+workers = 2
+batch = "${.workers * ($ENV.SIZE | tonumber)}"
+hosts = '${.servers | map(select(.enabled) | .host) | join(",")}'
+label = 'run-${.batch}-${.stage // "local"}'
+```
+
+`servers.toml`:
+
+```toml
+servers = [{enabled = true, host = "a"}, {enabled = false, host = "b"}]
+```
+
+```console
+$ SIZE=8 knf jobs.toml -i --with servers.toml -c workers=4 --to json --compact
+```
+
+`stdout`:
+
+```text
+{"workers":4,"batch":32,"hosts":"a","label":"run-32-local"}
 ```

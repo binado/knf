@@ -99,25 +99,25 @@ def test_interpolation_and_env_match_json_files(tmp_path, monkeypatch):
         {
             "server": {"host": "local", "port": 80},
             "servers": [{"host": "first"}],
-            "url": "http://${server.host}:${server.port}/",
-            "copy": "${server}",
-            "first": "${servers[0].host}",
-            "port": "${env:KNF_PY_TEST_PORT}",
-            "literal": "$${env:KNF_PY_TEST_PORT}",
-            "empty": "${env:KNF_PY_NULL}",
+            "url": "http://${.server.host}:${.server.port}/",
+            "copy": "${.server}",
+            "first": "${.servers[0].host}",
+            "port": "${$ENV.KNF_PY_TEST_PORT | tonumber}",
+            "literal": "$${$ENV.KNF_PY_TEST_PORT}",
+            "empty": "${$ENV.KNF_PY_NULL}",
         },
         {"server": {"host": "prod", "port": 443}},
     ]
     files = json_files(tmp_path, layers)
     assert deep_merge(*layers) == load(files)
-    merged = deep_merge(*layers, interpolate=True, format="json")
+    merged = deep_merge(*layers, interpolate=True)
     assert merged == load(files, interpolate=True)
     assert merged["url"] == "http://prod:443/"
     assert merged["copy"] == {"host": "prod", "port": 443}
     assert merged["first"] == "first"
     assert merged["port"] == 8080
-    assert merged["empty"] is None
-    assert merged["literal"] == "${env:KNF_PY_TEST_PORT}"
+    assert merged["empty"] == "null"
+    assert merged["literal"] == "${$ENV.KNF_PY_TEST_PORT}"
     assert type(merged["server"]["port"]) is int
 
 
@@ -125,31 +125,31 @@ def test_toml_environment_values_match_load(tmp_path, monkeypatch):
     monkeypatch.setenv("KNF_PY_DAY", "1979-05-27")
     monkeypatch.setenv("KNF_PY_NULL", "null")
     monkeypatch.setenv("KNF_PY_TABLE", "{host='local'}")
-    monkeypatch.setenv("KNF_PY_TERMINAL", "${missing}")
+    monkeypatch.setenv("KNF_PY_TERMINAL", "${.missing}")
     layer = {
-        "day": "${env:KNF_PY_DAY}",
-        "null": "${env:KNF_PY_NULL}",
-        "raw": "day:${env:KNF_PY_DAY}",
-        "table": "${env:KNF_PY_TABLE}",
-        "terminal": "${env:KNF_PY_TERMINAL}",
+        "day": "${$ENV.KNF_PY_DAY}",
+        "null": "${$ENV.KNF_PY_NULL}",
+        "raw": "day:${$ENV.KNF_PY_DAY}",
+        "table": "${$ENV.KNF_PY_TABLE}",
+        "terminal": "${$ENV.KNF_PY_TERMINAL}",
     }
     path = write(
         tmp_path,
         "env.toml",
-        "day = '${env:KNF_PY_DAY}'\n"
-        "null = '${env:KNF_PY_NULL}'\n"
-        "raw = 'day:${env:KNF_PY_DAY}'\n"
-        "table = '${env:KNF_PY_TABLE}'\n"
-        "terminal = '${env:KNF_PY_TERMINAL}'\n",
+        "day = '${$ENV.KNF_PY_DAY}'\n"
+        "null = '${$ENV.KNF_PY_NULL}'\n"
+        "raw = 'day:${$ENV.KNF_PY_DAY}'\n"
+        "table = '${$ENV.KNF_PY_TABLE}'\n"
+        "terminal = '${$ENV.KNF_PY_TERMINAL}'\n",
     )
-    merged = deep_merge(layer, interpolate=True, format="toml")
+    merged = deep_merge(layer, interpolate=True)
     assert merged == load([path], interpolate=True)
     assert merged == {
-        "day": datetime.date(1979, 5, 27),
+        "day": "1979-05-27",
         "null": "null",
         "raw": "day:1979-05-27",
-        "table": {"host": "local"},
-        "terminal": "${missing}",
+        "table": "{host='local'}",
+        "terminal": "${.missing}",
     }
     assert deep_merge(layer, interpolate=True)["day"] == "1979-05-27"
 
@@ -158,7 +158,7 @@ def test_toml_datetimes_and_nonfinite_floats_match_load(tmp_path):
     at = datetime.datetime(1979, 5, 27, 7, 32, tzinfo=datetime.timezone.utc)
     day = datetime.date(1979, 5, 27)
     clock = datetime.time(7, 32)
-    layer = {"at": at, "day": day, "clock": clock, "positive": math.inf, "copy": "${day}"}
+    layer = {"at": at, "day": day, "clock": clock, "positive": math.inf, "copy": "${.day}"}
     path = write(
         tmp_path,
         "values.toml",
@@ -166,9 +166,9 @@ def test_toml_datetimes_and_nonfinite_floats_match_load(tmp_path):
         "day = 1979-05-27\n"
         "clock = 07:32:00\n"
         "positive = inf\n"
-        "copy = '${day}'\n",
+        "copy = '${.day}'\n",
     )
-    merged = deep_merge(layer, interpolate=True, format="toml")
+    merged = deep_merge(layer, interpolate=True)
     loaded = load([path], interpolate=True)
     assert merged == loaded
     assert type(merged["at"]) is datetime.datetime
@@ -179,10 +179,10 @@ def test_toml_datetimes_and_nonfinite_floats_match_load(tmp_path):
 
 def test_context_matches_file_context(tmp_path):
     layers = [
-        {"host": "base", "url": "${service.url}"},
+        {"host": "base", "url": "${.service.url}"},
         {"host": "prod"},
     ]
-    context = {"host": "shared", "unused": "${missing}", "service": {"url": "https://${host}/api"}}
+    context = {"host": "shared", "unused": "${.missing}", "service": {"url": "https://${.host}/api"}}
     files = json_files(tmp_path, layers)
     ctx = write(tmp_path, "context.json", json.dumps(context))
     assert deep_merge(*layers, interpolate=True, context=context) == load(files, interpolate=True, context=ctx)
@@ -190,9 +190,9 @@ def test_context_matches_file_context(tmp_path):
 
 
 def test_context_shallow_and_references_match_load(tmp_path, monkeypatch):
-    monkeypatch.setenv("KNF_CONTEXT", "${missing}")
+    monkeypatch.setenv("KNF_CONTEXT", "${.missing}")
     base = {"db": {"host": "prod", "port": 1}}
-    over = {"db": {"host": "prod"}, "port": "${db.port}", "copy": "${db}"}
+    over = {"db": {"host": "prod"}, "port": "${.db.port}", "copy": "${.db}"}
     context = {"db": {"host": False, "port": 5432}}
     files = json_files(tmp_path, [base, over])
     ctx = write(tmp_path, "context.json", json.dumps(context))
@@ -200,10 +200,10 @@ def test_context_shallow_and_references_match_load(tmp_path, monkeypatch):
         files, interpolate=True, shallow="db", context=ctx
     )
 
-    doc = {"value": None, "copy": "${value}", "settings": "${shared}"}
+    doc = {"value": None, "copy": "${.value}", "settings": "${.shared}"}
     context = {
         "value": 1,
-        "shared": {"big": 2**64 - 1, "null": None, "env": "${env:KNF_CONTEXT}", "literal": "$${missing}"},
+        "shared": {"big": 2**64 - 1, "null": None, "env": "${$ENV.KNF_CONTEXT}", "literal": "$${.missing}"},
     }
     path = write(tmp_path, "doc.json", json.dumps(doc))
     ctx = write(tmp_path, "shared.json", json.dumps(context))
@@ -212,26 +212,26 @@ def test_context_shallow_and_references_match_load(tmp_path, monkeypatch):
 
 def test_whole_string_reference_merges_like_load(tmp_path):
     layers = [
-        {"bar": {"a": 1, "d": 1}, "foo": {"b": "${bar}"}},
+        {"bar": {"a": 1, "d": 1}, "foo": {"b": "${.bar}"}},
         {"foo": {"b": {"a": 4}}},
         {"bar": {"d": 9}},
     ]
     files = json_files(tmp_path, layers)
     toml = [
-        write(tmp_path, "base.toml", "[bar]\na = 1\nd = 1\n[foo]\nb = '${bar}'\n"),
+        write(tmp_path, "base.toml", "[bar]\na = 1\nd = 1\n[foo]\nb = '${.bar}'\n"),
         write(tmp_path, "over.toml", "[foo.b]\na = 4\n"),
         write(tmp_path, "late.toml", "[bar]\nd = 9\n"),
     ]
     assert deep_merge(*layers[:2], interpolate=True) == load(files[:2], interpolate=True)
     assert deep_merge(*layers, interpolate=True)["foo"] == {"b": {"a": 4, "d": 9}}
-    assert deep_merge(*layers, interpolate=True, format="toml") == load(toml, interpolate=True)
+    assert deep_merge(*layers, interpolate=True) == load(toml, interpolate=True)
     assert deep_merge(*layers[:2], interpolate=True, shallow="foo.b") == load(
         files[:2], interpolate=True, shallow="foo.b"
     )
 
 
 def test_interpolation_errors_match_load(tmp_path):
-    doc = {"a": "${b}", "b": "${a}"}
+    doc = {"a": "${.b}", "b": "${.a}"}
     path = write(tmp_path, "cycle.json", json.dumps(doc))
     with pytest.raises(InterpolationError) as mem:
         deep_merge(doc, interpolate=True)
@@ -239,8 +239,8 @@ def test_interpolation_errors_match_load(tmp_path):
         load([path], interpolate=True)
     assert str(mem.value) == str(files.value)
 
-    doc = {"copy": "${a}"}
-    context = {"a": "${missing}"}
+    doc = {"copy": "${.a}"}
+    context = {"a": "${.missing}"}
     path = write(tmp_path, "doc.json", json.dumps(doc))
     ctx = write(tmp_path, "context.json", json.dumps(context))
     with pytest.raises(InterpolationError) as mem:
@@ -289,7 +289,7 @@ def test_merge_is_not_a_public_name():
 def test_argument_errors():
     with pytest.raises(ValueError, match="context requires interpolate=True"):
         deep_merge({"a": 1}, context={"a": 2})
-    with pytest.raises(ValueError, match="format must be 'json' or 'toml'"):
+    with pytest.raises(TypeError, match="format"):
         deep_merge({"a": 1}, format="yaml")
     with pytest.raises(ValueError, match="empty key-path glob"):
         deep_merge(shallow="")
@@ -367,3 +367,25 @@ def test_deep_merge_invalid_value_raises_naming_input(
             deep_merge({"ok": 1}, interpolate=True, context=invalid)
         else:
             deep_merge({"ok": 1}, invalid)
+
+
+def test_jq_expressions_share_final_values_and_keep_environment_text(monkeypatch):
+    monkeypatch.setenv("KNF_STAGE", "qa.blue")
+    merged = deep_merge(
+        {
+            "total": "${.workers * .size}",
+            "queue": "${.queues[$ENV.KNF_STAGE]}",
+            "hosts": "${.servers | map(select(.enabled) | .host)}",
+            "workers": 2,
+            "size": 8,
+        },
+        {"workers": 3},
+        context={
+            "queues": {"qa.blue": "jobs"},
+            "servers": [{"enabled": False}, {"enabled": True, "host": "a"}],
+        },
+        interpolate=True,
+    )
+    assert merged["total"] == 24
+    assert merged["queue"] == "jobs"
+    assert merged["hosts"] == ["a"]

@@ -50,21 +50,19 @@ def deep_merge(
     interpolate: bool = False,
     shallow: Optional[str] = None,
     context: Optional[dict[str, Any]] = None,
-    format: Literal["json", "toml"] = "json",
 ) -> dict[str, Any]:
     """Merge in-memory dicts with the same pipeline as ``load``.
 
     ``configs`` merge left to right. ``deep_merge()`` returns ``{}``.
     ``deep_merge(cfg, overrides)`` is the two-dict form. ``shallow`` is a
     key-path glob whose matches replace wholesale (``"*"``, ``"foo"``,
-    ``"foo.*"``). ``interpolate=True`` resolves ``${key.path}`` and
-    ``${env:NAME}`` against the final document; a whole-string reference
+    ``"foo.*"``). ``interpolate=True`` resolves ``${.key.path}`` and
+    ``${$ENV.NAME}`` against the final document; a whole-string reference
     merges as the value it names. ``context`` is one dict used only for
     interpolation and requires ``interpolate=True``. Complete paths prefer
     the merged document, then context, including references inside context.
-    Unused context references are not resolved. ``format`` selects how
-    whole-string environment values are parsed (``"json"`` by default, or
-    ``"toml"``), matching ``load`` of files in that format.
+    Unused context references are not resolved. Environment variables are
+    strings. Use ``${$ENV.PORT | tonumber}`` for a numeric port.
 
     Each config, and ``context``, must be a dict. Values inside them may be
     ``None``, bool, str, float, integers from ``-2**63`` through
@@ -78,12 +76,11 @@ def deep_merge(
         TypeError: A config or context is not a dict, a key is not a string,
             or a value has an unsupported type.
         InterpolationError: A reference is invalid, unresolved, or cyclic.
-        ValueError: Invalid glob or format, context without interpolation,
+        ValueError: Invalid glob, context without interpolation,
             an integer outside the 64-bit range, a self-referencing container,
             nesting beyond 128 containers, a time with a tzinfo, a datetime
             whose offset isn't whole minutes or whose ``utcoffset()`` is
-            ``None``, an otherwise invalid datetime, or a TOML environment
-            datetime that Python can't represent.
+            ``None``, or an otherwise invalid datetime.
 
     Errors converting a value inside an input name the input (``configs[i]``,
     zero-based, or ``context``) and the key path.
@@ -106,7 +103,7 @@ def load(
 
     ``files`` merge left to right. ``shallow`` is a key-path glob whose matches
     replace wholesale (``"*"``, ``"foo"``, ``"foo.*"``). ``interpolate=True``
-    resolves ``${key.path}`` and ``${env:NAME}`` against the final document;
+    resolves ``${.key.path}`` and ``${$ENV.NAME}`` against the final document;
     a whole-string reference merges exactly as the value it names.
     ``context`` is one filepath used only for interpolation; requires
     ``interpolate=True``. Complete paths prefer the merged document, then

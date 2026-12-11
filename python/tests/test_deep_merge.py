@@ -104,8 +104,8 @@ def test_shallow_requires_a_string(shallow):
 
 
 def test_shallow_interpolates_after_merging_and_keeps_native_toml(write):
-    base = write("base.toml", "[db]\nold = '${missing}'\n[db.pool]\nmin = 1\n")
-    over = write("over.toml", "copy = '${db}'\n[db]\nday = 1979-05-27\n[db.pool]\nmax = 9\n")
+    base = write("base.toml", "[db]\nold = '${.missing}'\n[db.pool]\nmin = 1\n")
+    over = write("over.toml", "copy = '${.db}'\n[db]\nday = 1979-05-27\n[db.pool]\nmax = 9\n")
     db = {"day": datetime.date(1979, 5, 27), "pool": {"max": 9}}
     assert load([base, over], shallow="db", interpolate=True) == {"db": db, "copy": db}
 
@@ -201,9 +201,9 @@ def test_unreadable_file_raises_permission_error(write):
 
 
 def test_interpolation_is_opt_in(write):
-    path = write("refs.json", '{"port": 8080, "copy": "${port}"}')
-    assert load([path])["copy"] == "${port}"
-    assert load([path], interpolate=False)["copy"] == "${port}"
+    path = write("refs.json", '{"port": 8080, "copy": "${.port}"}')
+    assert load([path])["copy"] == "${.port}"
+    assert load([path], interpolate=False)["copy"] == "${.port}"
     assert load([path], interpolate=True)["copy"] == 8080
 
 
@@ -213,11 +213,11 @@ def test_interpolation_sees_final_layers_and_nested_values(write):
         json.dumps({
             "server": {"host": "local", "port": 80},
             "servers": [{"host": "first"}],
-            "url": "http://${server.host}:${server.port}/",
-            "copy": "${server}",
-            "first": "${servers[0].host}",
-            "next": "${url}",
-            "final": "${next}",
+            "url": "http://${.server.host}:${.server.port}/",
+            "copy": "${.server}",
+            "first": "${.servers[0].host}",
+            "next": "${.url}",
+            "final": "${.next}",
         }),
     )
     prod = write("prod.json", '{"server":{"host":"prod","port":443}}')
@@ -234,26 +234,26 @@ def test_interpolation_reads_process_environment(monkeypatch, write):
     path = write(
         "env.json",
         json.dumps({
-            "port": "${env:KNF_PY_TEST_PORT}",
-            "url": "http://localhost:${env:KNF_PY_TEST_PORT}/",
-            "literal": "$${env:KNF_PY_TEST_PORT}",
+            "port": "${$ENV.KNF_PY_TEST_PORT | tonumber}",
+            "url": "http://localhost:${$ENV.KNF_PY_TEST_PORT}/",
+            "literal": "$${$ENV.KNF_PY_TEST_PORT}",
         }),
     )
     merged = load([path], interpolate=True)
     assert merged == {
         "port": 8080,
         "url": "http://localhost:8080/",
-        "literal": "${env:KNF_PY_TEST_PORT}",
+        "literal": "${$ENV.KNF_PY_TEST_PORT}",
     }
 
 
 @pytest.mark.parametrize(
     ("doc", "message"),
     [
-        ({"a": "${missing}"}, "unresolved reference\n  --> a: `missing`"),
+        ({"a": "${.missing}"}, "unresolved reference\n  --> a: `.missing`"),
         ({"a": "${}"}, "invalid reference\n  --> a: empty reference"),
-        ({"a": "${b}", "b": "${a}"}, "reference cycle: `a` -> `b` -> `a`"),
-        ({"box": {"x": 1}, "text": "box=${box}"}, "text: `box` is an object"),
+        ({"a": "${.b}", "b": "${.a}"}, "reference cycle: `a` -> `b` -> `a`"),
+        ({"box": {"x": 1}, "text": "box=${.box}"}, "text: `.box` is an object"),
     ],
 )
 def test_interpolation_errors_are_value_errors_with_paths(write, doc, message):
@@ -392,7 +392,7 @@ def test_mixed_formats_fail_before_reading_contents(tmp_path, interpolate):
     ("1979-05-27T07:32", datetime.datetime(1979, 5, 27, 7, 32)),
 ])
 def test_all_toml_datetime_forms_and_precision(write, literal, expected):
-    text = f"value = {literal}\ncopy = '${{value}}'\n"
+    text = f"value = {literal}\ncopy = '${{.value}}'\n"
     path = write("dates.toml", text)
     result = load([path], interpolate=True)
     assert result["value"] == expected
@@ -410,15 +410,15 @@ def test_unrepresentable_toml_datetime_reports_key_and_array_path(write):
     assert not isinstance(info.value, ParseError)
 
 
-def test_toml_environment_typing_is_native_and_terminal(write, monkeypatch):
+def test_toml_environment_is_raw_and_terminal(write, monkeypatch):
     monkeypatch.setenv("KNF_PY_DAY", "1979-05-27")
     monkeypatch.setenv("KNF_PY_NULL", "null")
     monkeypatch.setenv("KNF_PY_TABLE", "{host='local'}")
-    monkeypatch.setenv("KNF_PY_TERMINAL", "${missing}")
-    path = write("env.toml", "day = '${env:KNF_PY_DAY}'\nnull = '${env:KNF_PY_NULL}'\nraw = 'day:${env:KNF_PY_DAY}'\ntable = '${env:KNF_PY_TABLE}'\nterminal = '${env:KNF_PY_TERMINAL}'\n")
+    monkeypatch.setenv("KNF_PY_TERMINAL", "${.missing}")
+    path = write("env.toml", "day = '${$ENV.KNF_PY_DAY}'\nnull = '${$ENV.KNF_PY_NULL}'\nraw = 'day:${$ENV.KNF_PY_DAY}'\ntable = '${$ENV.KNF_PY_TABLE}'\nterminal = '${$ENV.KNF_PY_TERMINAL}'\n")
     assert load([path], interpolate=True) == {
-        "day": datetime.date(1979, 5, 27), "null": "null", "raw": "day:1979-05-27",
-        "table": {"host": "local"}, "terminal": "${missing}",
+        "day": "1979-05-27", "null": "null", "raw": "day:1979-05-27",
+        "table": "{host='local'}", "terminal": "${.missing}",
     }
 
 

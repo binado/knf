@@ -5,7 +5,7 @@
 `base.json`:
 
 ```json
-{"z":{"ports":[80],"unset":null},"copy":"${z.ports}","<<":"true","strings":["null","false","12","1e3","2024-01-01"]}
+{"z":{"ports":[80],"unset":null},"copy":"${.z.ports}","<<":"true","strings":["null","false","12","1e3","2024-01-01"]}
 ```
 
 `prod.json`:
@@ -46,7 +46,7 @@ a: true
 ```toml
 [z]
 ports = [80]
-copy = '${z.ports}'
+copy = '${.z.ports}'
 ```
 
 `prod.toml`:
@@ -110,7 +110,7 @@ host = 'local'
 ```
 
 ```console
-$ knf -i --with context.toml -c "db={host='\${host}'}" -c value=null --to yaml
+$ knf -i --with context.toml -c "db={host='\${.host}'}" -c value=null --to yaml
 ```
 
 `stdout`:

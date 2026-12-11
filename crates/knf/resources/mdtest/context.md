@@ -6,8 +6,8 @@
 
 ```toml
 host = 'base'
-url = '${service.url}'
-port = '${service.port}'
+url = '${.service.url}'
+port = '${.service.port}'
 ```
 
 `bar.toml`:
@@ -20,9 +20,9 @@ host = 'prod'
 
 ```toml
 host = 'shared'
-unused = '${missing}'
+unused = '${.missing}'
 [service]
-url = 'https://${host}/api'
+url = 'https://${.host}/api'
 port = 5432
 ```
 
@@ -65,7 +65,7 @@ port = 5432
 `foo/bar/target.json`:
 
 ```json
-{"db":{"host":"prod"},"port":"${db.port}"}
+{"db":{"host":"prod"},"port":"${.db.port}"}
 ```
 
 `config.json`:
@@ -101,7 +101,7 @@ day = 1979-05-27
 ### Inline values select the context format
 
 ```console
-$ knf -i --with config.toml -c 'copy=${port}'
+$ knf -i --with config.toml -c 'copy=${.port}'
 ```
 
 `stdout`:
@@ -125,7 +125,7 @@ $ knf -i --with config.toml
 ### Context datetimes stay datetimes and are not emitted
 
 ```console
-$ knf -i --with dated.toml -c 'copy=${day}'
+$ knf -i --with dated.toml -c 'copy=${.day}'
 ```
 
 `stdout`:
@@ -250,7 +250,7 @@ help: inputs and the --with file must share one format
 `unresolved.json`:
 
 ```json
-{"unused":"${missing}"}
+{"unused":"${.missing}"}
 ```
 
 `config/base.toml`:
@@ -359,13 +359,13 @@ help: inputs and the --with file must share one format
 `a.json`:
 
 ```json
-{"copy":"${settings.bad}"}
+{"copy":"${.settings.bad}"}
 ```
 
 `config.json`:
 
 ```json
-{"settings":{"bad":"${missing}"}}
+{"settings":{"bad":"${.missing}"}}
 ```
 
 ```console
@@ -377,8 +377,8 @@ $ knf a.json -i --with config.json
 
 ```text
 error: unresolved reference
-  --> settings.bad (context): `missing`
-help: `${key.path}` names a key in the merged document or --with context, `${env:NAME}` an environment variable
+  --> settings.bad (context): `.missing`
+help: `${.key.path}` names a key in the merged document or --with context, `${$ENV.NAME}` an environment variable
 help: (context) paths are in `config.json`
 help: drop --interpolate and --with to pass `${...}` through untouched
 ```
@@ -388,13 +388,13 @@ help: drop --interpolate and --with to pass `${...}` through untouched
 `a.json`:
 
 ```json
-{"copy":"${value}"}
+{"copy":"${.value}"}
 ```
 
 `config.json`:
 
 ```json
-{"value":"${env:KNF_CONTEXT_VALUE}"}
+{"value":"${$ENV.KNF_CONTEXT_VALUE}"}
 ```
 
 ```console
@@ -404,7 +404,7 @@ $ KNF_CONTEXT_VALUE=8080 knf a.json -i --with config.json --compact
 `stdout`:
 
 ```text
-{"copy":8080}
+{"copy":"8080"}
 ```
 
 ## A problem inside the context names the context file
@@ -412,13 +412,13 @@ $ KNF_CONTEXT_VALUE=8080 knf a.json -i --with config.json --compact
 `doc.json`:
 
 ```json
-{"settings":{"other":1},"copy":"${settings.url}"}
+{"settings":{"other":1},"copy":"${.settings.url}"}
 ```
 
 `ctx.json`:
 
 ```json
-{"settings":{"url":"${missing}"}}
+{"settings":{"url":"${.missing}"}}
 ```
 
 ```console
@@ -430,8 +430,8 @@ $ knf doc.json -i --with ctx.json
 
 ```text
 error: unresolved reference
-  --> settings.url (context): `missing`
-help: `${key.path}` names a key in the merged document or --with context, `${env:NAME}` an environment variable
+  --> settings.url (context): `.missing`
+help: `${.key.path}` names a key in the merged document or --with context, `${$ENV.NAME}` an environment variable
 help: (context) paths are in `ctx.json`
 help: drop --interpolate and --with to pass `${...}` through untouched
 ```
