@@ -104,7 +104,7 @@ impl Budget {
     }
 }
 
-/// The supported jq subset. Built only by [`parse`].
+/// The supported jq subset.
 pub(super) enum Query {
     Identity,
     Literal(Value),
@@ -197,7 +197,7 @@ impl Query {
         match self {
             Self::Env(_) => true,
             Self::Path(base, _) => matches!(**base, Self::Identity) || base.is_lookup(),
-            Self::Pipe(a, b) => a.is_lookup() && b.is_lookup(),
+            Self::Pipe(a, b) | Self::Alt(a, b) => a.is_lookup() && b.is_lookup(),
             _ => false,
         }
     }
@@ -608,6 +608,9 @@ mod tests {
             (".a.b[.c]", true),
             ("$ENV.X", true),
             (".a | .b", true),
+            (".a // .b", true),
+            (".a // 1", false),
+            ("(.a + 1) // .b", false),
             ("(.a).b", true),
             (".a * .b", false),
             ("(.a + 1).b", false),

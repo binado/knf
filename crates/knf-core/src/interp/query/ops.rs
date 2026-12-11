@@ -57,25 +57,46 @@ fn float(v: &Value) -> Result<f64> {
     }
 }
 
-fn arithmetic(op: Math, a: &Value, b: &Value) -> Result<Value> {
-    if let (Some(x), Some(y)) = (integer(a), integer(b)) {
-        let result = match op {
-            Math::Add => x.checked_add(y),
-            Math::Sub => x.checked_sub(y),
-            Math::Mul => x.checked_mul(y),
-            Math::Div | Math::Rem if y == 0 => return Err(Invalid("division by zero")),
-            Math::Rem => Some(x % y),
-            Math::Div if x % y == 0 => Some(x / y),
-            Math::Div => return Ok(Value::Float(float(a)? / float(b)?)),
-        }
-        .ok_or(Invalid("integer overflow"))?;
-        return i64::try_from(result)
+/// `v` truncated toward zero, as jq does for both operands of `%`.
+#[allow(clippy::cast_possible_truncation)]
+fn truncated(v: &Value) -> Result<i128> {
+    match v {
+        Value::Float(f) => Ok(f.trunc() as i128),
+        _ => integer(v).ok_or(Invalid("expected numeric operands")),
+    }
+}
+
+/// Exact integer arithmetic, or `None` when the result needs a float.
+fn exact(op: Math, x: i128, y: i128) -> Result<Option<Value>> {
+    let result = match op {
+        Math::Add => x.checked_add(y),
+        Math::Sub => x.checked_sub(y),
+        Math::Mul => x.checked_mul(y),
+        Math::Div | Math::Rem if y == 0 => return Err(Invalid("division by zero")),
+        Math::Rem => Some(x % y),
+        Math::Div if x % y == 0 => Some(x / y),
+        Math::Div => None,
+    };
+    Ok(result.and_then(|r| {
+        i64::try_from(r)
             .map(Value::Integer)
-            .or_else(|_| u64::try_from(result).map(Value::unsigned))
-            .map_err(|_| Invalid("integer overflow"));
+            .or_else(|_| u64::try_from(r).map(Value::unsigned))
+            .ok()
+    }))
+}
+
+fn arithmetic(op: Math, a: &Value, b: &Value) -> Result<Value> {
+    let operands = match op {
+        Math::Rem => Some((truncated(a)?, truncated(b)?)),
+        _ => integer(a).zip(integer(b)),
+    };
+    if let Some((x, y)) = operands
+        && let Some(value) = exact(op, x, y)?
+    {
+        return Ok(value);
     }
     let (x, y) = (float(a)?, float(b)?);
-    if y == 0.0 && matches!(op, Math::Div | Math::Rem) {
+    if y == 0.0 && op == Math::Div {
         return Err(Invalid("division by zero"));
     }
     let result = op.run(x, y);

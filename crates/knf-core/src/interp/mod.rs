@@ -266,7 +266,7 @@ impl Resolver<'_> {
         Ok(entries.map(Value::Object))
     }
 
-    /// Evaluate all parts for diagnostics. Never rescan the resulting text.
+    /// Evaluates every part, so each problem is reported.
     fn expand(&mut self, parts: &[Part], at: Id) -> Result<Outcome<String>, Cycle> {
         let mut texts = Vec::with_capacity(parts.len());
         for part in parts {

@@ -117,7 +117,7 @@ pub enum ProblemKind {
     Syntax(Syntax),
     /// A missing key or unset environment variable.
     Unresolved { reference: String },
-    /// A container or null in embedded position: `url = "http://${db}/"`.
+    /// A container or null in embedded position: `url = "http://${.db}/"`.
     NotStringifiable { reference: String, kind: ValueKind },
 }
 

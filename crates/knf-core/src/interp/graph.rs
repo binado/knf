@@ -467,7 +467,10 @@ impl Resolver<'_> {
             (Shape::Object(fields), Seg::Key(key)) => fields.get(key).copied().into(),
             (Shape::Array(items), Seg::Index(index)) => items.get(*index).copied().into(),
             (Shape::Missing(_), _) => Lookup::Absent,
-            (Shape::Scalar, _) if matches!(self.eval(id)?, Ok(Value::Null) | Err(_)) => {
+            (Shape::Scalar, _)
+                if !matches!(self.graph.nodes[id].expr, Expr::Template(_))
+                    && matches!(self.eval(id)?, Ok(Value::Null) | Err(_)) =>
+            {
                 Lookup::Absent
             }
             _ => Lookup::WrongType,

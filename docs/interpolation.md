@@ -139,7 +139,7 @@ arrays, objects or null. Environment text is never evaluated as code.
 knf rejects other jq forms, including definitions, recursion, generators,
 assignments and array or object constructors. Each expression is limited to
 4096 bytes and 128 tokens, with separate depth limits. A merge shares a
-budget of one million work units and 64 MiB of estimated allocations for
+budget of one million work units and 256 MiB of estimated allocations for
 expression evaluation. These checks limit expansion, not process memory.
 
 ## Migrate from 0.10

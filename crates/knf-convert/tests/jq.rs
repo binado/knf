@@ -404,3 +404,41 @@ fn a_spent_budget_is_reported_once() {
     assert!(err.contains("allocation limit"), "{err}");
     assert_eq!(err.lines().count(), 2, "{err}");
 }
+
+#[test]
+fn chained_defaults_fall_through_every_missing_lookup() {
+    assert_eq!(
+        resolve(
+            r#"{"x":"${.a // .b // \"d\"}","y":"${$ENV.KNF_UNSET_X // $ENV.KNF_UNSET_Y // 1}"}"#
+        ),
+        json(r#"{"x":"d","y":1}"#)
+    );
+    assert_eq!(
+        resolve(r#"{"x":"${.a // .b // 1}","b":2}"#),
+        json(r#"{"x":2,"b":2}"#)
+    );
+    assert!(failure("(.a + 1) // .b // 1").contains("unresolved"));
+}
+
+#[test]
+fn numbers_follow_jq_remainder_and_overflow() {
+    let doc = resolve(
+        r#"{"rem":"${5.5 % 2}","neg":"${-18446744073709551615}","big":"${18446744073709551615 * 2}"}"#,
+    );
+    let o = doc.as_object().unwrap();
+    assert_eq!(o["rem"], Value::Integer(1));
+    assert_eq!(o["neg"], Value::Float(-18_446_744_073_709_551_615.0));
+    assert_eq!(o["big"], Value::Float(36_893_488_147_419_103_230.0));
+    assert!(failure("5 % 0.5").contains("division by zero"));
+}
+
+#[test]
+fn indexing_a_template_is_a_type_error_not_a_cycle() {
+    let err = interpolate(
+        json(r#"{"s":"x${.e}","e":"${.s.k // 0}"}"#),
+        &InterpolationOptions::new(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(!err.contains("cycle"), "{err}");
+}
