@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/binado/knf/compare/knf-core-v0.10.0...knf-core-v0.11.0) - 2026-12-11
+
+### Added
+
+- [**breaking**] support bounded jq expressions in knf interpolation ([#107](https://github.com/binado/knf/pull/107))
+
+### Other
+
+- publish an example-driven knf guide with mdBook and GitHub Pages
+- enable clippy pedantic lints ([#105](https://github.com/binado/knf/pull/105))
+- configure lints in the workspace table ([#103](https://github.com/binado/knf/pull/103))
+
 ## [0.10.0](https://github.com/binado/knf/compare/knf-core-v0.9.0...knf-core-v0.10.0) - 2026-12-01
 
 ### Added
