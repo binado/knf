@@ -233,8 +233,8 @@ fn context_loads_apart_from_the_configs() {
 fn interpolate_resolves_against_a_supplied_environment() {
     struct StubEnv;
     impl knf::Env for StubEnv {
-        fn lookup(&self, name: &str) -> Option<String> {
-            (name == "PORT").then(|| "8080".to_string())
+        fn lookup(&self, name: &str) -> Option<std::ffi::OsString> {
+            (name == "PORT").then(|| "8080".into())
         }
     }
 
@@ -334,7 +334,7 @@ fn native_toml_preserves_special_values_and_precision() {
 
 struct EmptyEnv;
 impl knf::Env for EmptyEnv {
-    fn lookup(&self, _: &str) -> Option<String> {
+    fn lookup(&self, _: &str) -> Option<std::ffi::OsString> {
         None
     }
 }

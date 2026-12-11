@@ -10,7 +10,7 @@ use proptest::prelude::*;
 struct NoEnv;
 
 impl Env for NoEnv {
-    fn lookup(&self, _name: &str) -> Option<String> {
+    fn lookup(&self, _name: &str) -> Option<std::ffi::OsString> {
         None
     }
 }

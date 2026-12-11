@@ -9,6 +9,7 @@ mod report;
 mod scan;
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::rc::Rc;
 
 use indexmap::IndexMap;
@@ -24,9 +25,20 @@ use report::{Outcome, Reported, Sink};
 /// Where `${$ENV.NAME}` reads from. [`ProcessEnv`](crate::ProcessEnv) reads the
 /// real environment.
 pub trait Env {
-    /// The variable, or `None` if it is unset.
-    fn lookup(&self, name: &str) -> Option<String>;
+    /// The variable, or `None` if it is unset. A value that is not UTF-8 is
+    /// reported as an error, never treated as unset.
+    fn lookup(&self, name: &str) -> Option<OsString>;
 }
+
+/// The most reference hops in one dependency chain. Every evaluation, target
+/// or shape of a reference is a hop, so the count does not depend on which
+/// end of a chain is resolved first.
+const MAX_HOPS: usize = 256;
+const DEPTH_LIMIT: &str = "dependency depth limit exceeded";
+/// Every frame runs with at least this much stack left, enough for one
+/// expression at the nesting limit; otherwise a new segment is allocated.
+const STACK_RED_ZONE: usize = 256 * 1024;
+const STACK_SEGMENT: usize = 4 * 1024 * 1024;
 
 /// Inputs used to resolve references.
 pub struct InterpolationOptions<'a> {
@@ -88,9 +100,14 @@ pub fn merge_with_interpolation(
         shaping: Vec::new(),
         values: HashMap::new(),
         visiting: Vec::new(),
+        assumed: Vec::new(),
+        reach: 0,
+        hops: 0,
+        exhausted: None,
         sink: Sink::default(),
     };
     let value = resolver.eval(doc).map_err(InterpError::Cycle)?;
+    resolver.verify().map_err(InterpError::Cycle)?;
     resolver.sink.finish(value).map_err(InterpError::Problems)
 }
 
@@ -109,15 +126,26 @@ struct Resolver<'a> {
     graph: Graph<'a>,
     doc: Id,
     context: Option<Id>,
-    shapes: HashMap<Id, Shape>,
-    targets: HashMap<Id, Outcome<Id>>,
+    shapes: HashMap<Id, Measured<Shape>>,
+    targets: HashMap<Id, Measured<Outcome<Id>>>,
     /// [`Stack::Shaping`], innermost last.
     shaping: Vec<Id>,
-    values: HashMap<Id, Outcome<Value>>,
+    values: HashMap<Id, Measured<Outcome<Value>>>,
     /// [`Stack::Visiting`], innermost last.
     visiting: Vec<Id>,
+    /// Children assumed absent from nodes being shaped, checked at the end.
+    assumed: Vec<(Id, Seg)>,
+    /// The greatest height among what the current frame has read.
+    reach: usize,
+    /// Hops in progress.
+    hops: usize,
+    /// The one report of a spent budget, shared by every later failure.
+    exhausted: Option<Reported>,
     sink: Sink,
 }
+
+/// A cached result and its height: the most hops in any chain it depends on.
+type Measured<T> = (T, usize);
 
 /// How a node gets its value.
 enum Evaluated {
@@ -128,41 +156,62 @@ enum Evaluated {
 }
 
 impl Resolver<'_> {
-    fn dependency_limit(&self) -> bool {
-        self.visiting.len() + self.shaping.len() >= 96
-            && self.visiting.iter().chain(&self.shaping).any(|&id| {
-                matches!(
-                    self.graph.nodes[id].expr,
-                    Expr::WholeRef(_) | Expr::Template(_)
-                )
-            })
+    /// Runs `f`, the uncached work for `id`, as a frame and measures its
+    /// height. Reports the depth limit, at height zero so the report is not
+    /// repeated by what depends on it, when the frame would exceed it.
+    fn frame<T>(
+        &mut self,
+        id: Id,
+        f: impl FnOnce(&mut Self) -> Result<T, Cycle>,
+    ) -> Result<Measured<Outcome<T>>, Cycle> {
+        let hop = usize::from(matches!(
+            self.graph.nodes[id].expr,
+            Expr::WholeRef(_) | Expr::Template(_)
+        ));
+        if self.hops + hop > MAX_HOPS {
+            return Ok((Err(self.limit_error(id, DEPTH_LIMIT)), 0));
+        }
+        let outer = std::mem::take(&mut self.reach);
+        self.hops += hop;
+        let result = stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, || f(self));
+        self.hops -= hop;
+        let height = std::mem::replace(&mut self.reach, outer) + hop;
+        let value = result?;
+        if height > MAX_HOPS {
+            return Ok((Err(self.limit_error(id, DEPTH_LIMIT)), 0));
+        }
+        self.reached(height);
+        Ok((Ok(value), height))
+    }
+
+    /// Records a dependency of the current frame.
+    fn reached(&mut self, height: usize) {
+        self.reach = self.reach.max(height);
     }
 
     fn eval(&mut self, id: Id) -> Result<Outcome<Value>, Cycle> {
-        if let Some(done) = self.values.get(&id) {
-            if let Ok(value) = done
-                && let Err(message) = self.budget.reserve_copy(value)
-            {
-                return Ok(Err(self.limit_error(id, message)));
+        if let Some((done, height)) = self.values.get(&id) {
+            let height = *height;
+            let copied = match done {
+                Ok(value) => self.budget.reserve_copy(value).map(|()| Ok(value.clone())),
+                Err(reported) => Ok(Err(*reported)),
+            };
+            self.reached(height);
+            return Ok(copied.unwrap_or_else(|query::Exhausted(message)| {
+                Err(self.exhausted(|resolver| {
+                    let site = resolver.innermost_reference().unwrap_or(id);
+                    resolver.limit_error(site, message)
+                }))
+            }));
+        }
+        let (value, height) = self.frame(id, |resolver| {
+            match resolver.within(Stack::Visiting, id, |resolver| resolver.eval_uncached(id))? {
+                Evaluated::Here(value) => Ok(value),
+                Evaluated::Forward(over) => resolver.eval(over),
             }
-            return Ok(done.clone());
-        }
-        if self.dependency_limit() {
-            return Ok(Err(self.limit_error(id, "dependency depth limit exceeded")));
-        }
-        let value = match self.within(Stack::Visiting, id, |resolver| resolver.eval_uncached(id))? {
-            Evaluated::Here(value) => value,
-            Evaluated::Forward(over) => self.eval(over)?,
-        };
-        if matches!(
-            self.graph.nodes[id].expr,
-            Expr::WholeRef(_) | Expr::Template(_)
-        ) && let Ok(v) = &value
-            && let Err(message) = self.budget.reserve_copy(v)
-        {
-            return Ok(Err(self.limit_error(id, message)));
-        }
-        self.values.insert(id, value.clone());
+        })?;
+        let value = value.and_then(|value| value);
+        self.values.insert(id, (value.clone(), height));
         Ok(value)
     }
 
@@ -251,15 +300,31 @@ impl Resolver<'_> {
         }))
     }
 
-    fn limit_error(&mut self, id: Id, message: &str) -> Reported {
-        let site = self
-            .shaping
+    fn innermost_reference(&self) -> Option<Id> {
+        self.shaping
             .iter()
             .chain(&self.visiting)
             .rev()
             .copied()
-            .find(|&node| matches!(self.graph.nodes[node].expr, Expr::WholeRef(_)))
-            .unwrap_or(id);
+            .find(|&node| {
+                matches!(
+                    self.graph.nodes[node].expr,
+                    Expr::WholeRef(_) | Expr::Template(_)
+                )
+            })
+    }
+
+    /// Reports a spent budget once; later failures share that report.
+    fn exhausted(&mut self, report: impl FnOnce(&mut Self) -> Reported) -> Reported {
+        if let Some(reported) = self.exhausted {
+            return reported;
+        }
+        let reported = report(self);
+        self.exhausted = Some(reported);
+        reported
+    }
+
+    fn limit_error(&mut self, site: Id, message: &str) -> Reported {
         let body = match &self.graph.nodes[site].expr {
             Expr::WholeRef(body) => body.to_string(),
             Expr::Template(parts) => parts

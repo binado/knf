@@ -20,8 +20,8 @@ impl StubEnv {
 }
 
 impl Env for StubEnv {
-    fn lookup(&self, name: &str) -> Option<String> {
-        self.0.get(name).cloned()
+    fn lookup(&self, name: &str) -> Option<std::ffi::OsString> {
+        self.0.get(name).map(Into::into)
     }
 }
 

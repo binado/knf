@@ -1,6 +1,6 @@
 //! Scalar operations on native configuration values.
 
-use super::{Budget, Invalid, Op, Result, Value};
+use super::{Budget, Invalid, Result, Value};
 use jaq_core::ops::{Cmp, Math};
 
 pub(super) fn truthy(v: &Value) -> bool {
@@ -57,7 +57,7 @@ fn float(v: &Value) -> Result<f64> {
     }
 }
 
-fn math(op: Math, a: &Value, b: &Value) -> Result<Value> {
+fn arithmetic(op: Math, a: &Value, b: &Value) -> Result<Value> {
     if let (Some(x), Some(y)) = (integer(a), integer(b)) {
         let result = match op {
             Math::Add => x.checked_add(y),
@@ -86,7 +86,7 @@ fn math(op: Math, a: &Value, b: &Value) -> Result<Value> {
     }
 }
 
-fn compare(op: Cmp, a: &Value, b: &Value) -> Result<bool> {
+pub(super) fn compare(op: Cmp, a: &Value, b: &Value) -> Result<bool> {
     if let (Some(x), Some(y)) = (integer(a), integer(b)) {
         return Ok(op.run(&x, &y));
     }
@@ -102,20 +102,14 @@ fn compare(op: Cmp, a: &Value, b: &Value) -> Result<bool> {
     }
 }
 
-pub(super) fn binary(
-    budget: &mut Budget,
-    op: &Op<&str>,
-    left: Value,
-    right: Value,
-) -> Result<Value> {
+/// `left op right`; `+` also concatenates strings.
+pub(super) fn math(budget: &mut Budget, op: Math, left: Value, right: Value) -> Result<Value> {
     match (op, left, right) {
-        (Op::Math(Math::Add), Value::String(mut a), Value::String(b)) => {
+        (Math::Add, Value::String(mut a), Value::String(b)) => {
             budget.charge(1, a.len() + b.len())?;
             a.push_str(&b);
             Ok(Value::String(a))
         }
-        (Op::Math(op), a, b) => math(*op, &a, &b),
-        (Op::Cmp(op), a, b) => compare(*op, &a, &b).map(Value::Bool),
-        _ => unreachable!(),
+        (op, a, b) => arithmetic(op, &a, &b),
     }
 }

@@ -122,10 +122,41 @@ pub(super) struct Node {
     pub path: Vec<Seg>,
 }
 
-pub(super) enum Lookup {
-    Found(Id),
+pub(super) enum Lookup<T> {
+    Found(T),
     Absent,
     WrongType,
+}
+
+/// A node and the document path that reached it. Context fallback looks up
+/// the whole path, however the node was reached.
+#[derive(Clone)]
+pub(super) struct Place {
+    pub id: Id,
+    path: Vec<Seg>,
+}
+
+impl Place {
+    pub(super) fn root(id: Id) -> Self {
+        Self {
+            id,
+            path: Vec::new(),
+        }
+    }
+
+    pub(super) fn child(&self, id: Id, seg: Seg) -> Self {
+        Self {
+            id,
+            path: child(&self.path, seg),
+        }
+    }
+
+    fn descend(&self, id: Id, path: &[Seg]) -> Self {
+        Self {
+            id,
+            path: [self.path.as_slice(), path].concat(),
+        }
+    }
 }
 
 /// Which in-progress chain a node joins; re-entering one is a cycle.
@@ -287,24 +318,32 @@ impl Resolver<'_> {
     /// The node a whole-string reference at `id` names. Computed values
     /// become terminal nodes.
     pub(super) fn resolve_ref(&mut self, id: Id, body: &Body) -> Result<Outcome<Id>, Cycle> {
-        if let Some(&target) = self.targets.get(&id) {
+        if let Some(&(target, height)) = self.targets.get(&id) {
+            self.reached(height);
             return Ok(target);
         }
-        let target = self.within(Stack::Shaping, id, |resolver| resolver.expression(body, id))?;
-        self.targets.insert(id, target);
+        let (target, height) = self.frame(id, |resolver| {
+            resolver.within(Stack::Shaping, id, |resolver| resolver.expression(body, id))
+        })?;
+        let target = target.and_then(|target| target);
+        self.targets.insert(id, (target, height));
         Ok(target)
     }
 
     pub(super) fn shape(&mut self, id: Id) -> Result<Shape, Cycle> {
-        if let Some(shape) = self.shapes.get(&id) {
-            return Ok(shape.clone());
+        if let Some((shape, height)) = self.shapes.get(&id) {
+            let (shape, height) = (shape.clone(), *height);
+            self.reached(height);
+            return Ok(shape);
         }
-        if self.dependency_limit() {
-            return Ok(Shape::Missing(
-                self.limit_error(id, "dependency depth limit exceeded"),
-            ));
-        }
-        let shape = match &self.graph.nodes[id].expr {
+        let (shape, height) = self.frame(id, |resolver| resolver.shape_uncached(id))?;
+        let shape = shape.unwrap_or_else(Shape::Missing);
+        self.shapes.insert(id, (shape.clone(), height));
+        Ok(shape)
+    }
+
+    fn shape_uncached(&mut self, id: Id) -> Result<Shape, Cycle> {
+        Ok(match &self.graph.nodes[id].expr {
             Expr::Scalar(_) | Expr::Template(_) => Shape::Scalar,
             Expr::WholeRef(body) => {
                 let body = body.clone();
@@ -325,9 +364,7 @@ impl Resolver<'_> {
             &Expr::Merge { base, over } => self.within(Stack::Shaping, id, |resolver| {
                 resolver.merge_shape(id, base, over)
             })?,
-        };
-        self.shapes.insert(id, shape.clone());
-        Ok(shape)
+        })
     }
 
     fn terminal_shape(&mut self, id: Id, value: Value) -> Shape {
@@ -384,55 +421,133 @@ impl Resolver<'_> {
         base
     }
 
+    /// Looks up `path` below `place`, then the whole path in the context.
     /// Context can supply a complete path even when a prefix is a scalar in output.
-    pub(super) fn lookup(&mut self, start: Id, path: &[Seg]) -> Result<Lookup, Cycle> {
-        let output = self.walk(start, path)?;
-        if start == self.doc
-            && !matches!(output, Lookup::Found(_))
+    pub(super) fn lookup(&mut self, place: &Place, path: &[Seg]) -> Result<Lookup<Place>, Cycle> {
+        let mut found = self.walk(place.id, path)?;
+        if !matches!(found, Lookup::Found(_))
             && let Some(context) = self.context
         {
-            match self.walk(context, path)? {
+            let full = [place.path.as_slice(), path].concat();
+            match self.walk(context, &full)? {
                 Lookup::Absent => {}
-                found => return Ok(found),
+                other => found = other,
             }
         }
-        Ok(output)
+        Ok(match found {
+            Lookup::Found(id) => Lookup::Found(place.descend(id, path)),
+            Lookup::Absent => Lookup::Absent,
+            Lookup::WrongType => Lookup::WrongType,
+        })
     }
 
-    fn walk(&mut self, mut id: Id, path: &[Seg]) -> Result<Lookup, Cycle> {
+    fn walk(&mut self, mut id: Id, path: &[Seg]) -> Result<Lookup<Id>, Cycle> {
         for seg in path {
-            let child = if self.shaping.contains(&id) {
-                self.explicit(id, seg)
-            } else {
-                match (self.shape(id)?, seg) {
-                    (Shape::Object(fields), Seg::Key(key)) => fields.get(key).copied(),
-                    (Shape::Array(items), Seg::Index(index)) => items.get(*index).copied(),
-                    (Shape::Missing(_), _) => None,
-                    (Shape::Scalar, _) if matches!(self.eval(id)?, Ok(Value::Null) | Err(_)) => {
-                        None
-                    }
-                    _ => return Ok(Lookup::WrongType),
-                }
-            };
-            let Some(next) = child else {
-                return Ok(Lookup::Absent);
-            };
-            id = next;
+            match self.step(id, seg)? {
+                Lookup::Found(next) => id = next,
+                other => return Ok(other),
+            }
         }
         Ok(Lookup::Found(id))
     }
 
-    /// While its structure is being decided, a node exposes only the children
-    /// written locally; anything else is absent from the output.
-    fn explicit(&self, id: Id, seg: &Seg) -> Option<Id> {
-        match (&self.graph.nodes[id].expr, seg) {
-            (Expr::Object(fields), Seg::Key(key)) => fields.get(key).copied(),
-            (&Expr::Merge { base, over }, _) => self.explicit(over, seg).or_else(|| {
-                matches!(self.graph.nodes[over].expr, Expr::Object(_))
-                    .then(|| self.explicit(base, seg))
-                    .flatten()
-            }),
-            _ => None,
+    /// The child of `id` at `seg`. While a node's structure is being decided,
+    /// the child comes from the operands that decide it. If they are not yet
+    /// decided either, the child is assumed absent, and [`Self::verify`]
+    /// checks the assumption once everything is resolved.
+    fn step(&mut self, id: Id, seg: &Seg) -> Result<Lookup<Id>, Cycle> {
+        if self.shaping.contains(&id) {
+            if let Some(found) = self.step_shaping(id, seg)? {
+                return Ok(found);
+            }
+            self.assumed.push((id, seg.clone()));
+            return Ok(Lookup::Absent);
         }
+        Ok(match (self.shape(id)?, seg) {
+            (Shape::Object(fields), Seg::Key(key)) => fields.get(key).copied().into(),
+            (Shape::Array(items), Seg::Index(index)) => items.get(*index).copied().into(),
+            (Shape::Missing(_), _) => Lookup::Absent,
+            (Shape::Scalar, _) if matches!(self.eval(id)?, Ok(Value::Null) | Err(_)) => {
+                Lookup::Absent
+            }
+            _ => Lookup::WrongType,
+        })
+    }
+
+    /// [`Self::step`] into a node on the shaping stack, or `None` while that is undecided.
+    fn step_shaping(&mut self, id: Id, seg: &Seg) -> Result<Option<Lookup<Id>>, Cycle> {
+        match self.graph.nodes[id].expr {
+            Expr::WholeRef(_) => match self.targets.get(&id) {
+                Some(&(Ok(target), _)) => self.step(target, seg).map(Some),
+                Some(&(Err(_), _)) => Ok(Some(Lookup::Absent)),
+                None => Ok(None),
+            },
+            Expr::Merge { base, over } => {
+                let Some(over_object) = self.decided_object(over)? else {
+                    return Ok(None);
+                };
+                let from_over = self.step(over, seg)?;
+                if !over_object {
+                    return Ok(Some(from_over));
+                }
+                let Some(base_object) = self.decided_object(base)? else {
+                    return Ok(None);
+                };
+                if !base_object {
+                    return Ok(Some(from_over));
+                }
+                // The child `overlay` will create; `combine` returns the same node.
+                Ok(Some(match (self.step(base, seg)?, from_over) {
+                    (Lookup::Found(b), Lookup::Found(o)) => {
+                        let (origin, path) = self.graph.site(id);
+                        Lookup::Found(self.graph.combine(b, o, origin, child(&path, seg.clone())))
+                    }
+                    (found @ Lookup::Found(_), _) | (_, found @ Lookup::Found(_)) => found,
+                    (other, _) => other,
+                }))
+            }
+            _ => self.step(id, seg).map(Some),
+        }
+    }
+
+    /// Whether `id` merges as an object, or `None` while that is undecided.
+    fn decided_object(&mut self, id: Id) -> Result<Option<bool>, Cycle> {
+        if self.shaping.contains(&id) {
+            match self.graph.nodes[id].expr {
+                Expr::Merge { over, .. } => return self.decided_object(over),
+                Expr::WholeRef(_) => {
+                    return match self.targets.get(&id) {
+                        Some(&(Ok(target), _)) => self.decided_object(target),
+                        Some(&(Err(_), _)) => Ok(Some(false)),
+                        None => Ok(None),
+                    };
+                }
+                _ => {}
+            }
+        }
+        Ok(Some(matches!(self.shape(id)?, Shape::Object(_))))
+    }
+
+    /// Checks every child assumed absent while its parent was undecided. A
+    /// parent that resolved with that child depended on itself.
+    pub(super) fn verify(&mut self) -> Result<(), Cycle> {
+        for (id, seg) in std::mem::take(&mut self.assumed) {
+            let present = match (self.shape(id)?, &seg) {
+                (Shape::Object(fields), Seg::Key(key)) => fields.contains_key(key),
+                (Shape::Array(items), Seg::Index(index)) => *index < items.len(),
+                _ => false,
+            };
+            if present {
+                let path = self.graph.nodes[id].path.clone();
+                return Err(Cycle::new(vec![path.clone(), child(&path, seg)]));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl From<Option<Id>> for Lookup<Id> {
+    fn from(child: Option<Id>) -> Self {
+        child.map_or(Self::Absent, Self::Found)
     }
 }
