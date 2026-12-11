@@ -86,7 +86,32 @@ fn arithmetic(op: Math, a: &Value, b: &Value) -> Result<Value> {
     }
 }
 
+/// Structural equality in which numbers compare by value, not representation.
+#[allow(clippy::float_cmp)]
+fn equal(a: &Value, b: &Value) -> bool {
+    if let (Some(x), Some(y)) = (integer(a), integer(b)) {
+        return x == y;
+    }
+    if let (Ok(x), Ok(y)) = (float(a), float(b)) {
+        return x == y;
+    }
+    match (a, b) {
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| equal(v, w))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| equal(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
 pub(super) fn compare(op: Cmp, a: &Value, b: &Value) -> Result<bool> {
+    match op {
+        Cmp::Eq => return Ok(equal(a, b)),
+        Cmp::Ne => return Ok(!equal(a, b)),
+        Cmp::Lt | Cmp::Gt | Cmp::Le | Cmp::Ge => {}
+    }
     if let (Some(x), Some(y)) = (integer(a), integer(b)) {
         return Ok(op.run(&x, &y));
     }
@@ -96,8 +121,6 @@ pub(super) fn compare(op: Cmp, a: &Value, b: &Value) -> Result<bool> {
     match (a, b) {
         (Value::String(x), Value::String(y)) => Ok(op.run(x, y)),
         (Value::Bool(x), Value::Bool(y)) => Ok(op.run(x, y)),
-        _ if op == Cmp::Eq => Ok(a == b),
-        _ if op == Cmp::Ne => Ok(a != b),
         _ => Err(Invalid("expected comparable scalars")),
     }
 }

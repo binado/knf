@@ -38,6 +38,22 @@ fn arithmetic_and_lazy_conditionals() {
 }
 
 #[test]
+fn equality_compares_nested_numbers_by_value() {
+    let doc = resolve(
+        r#"{
+        "a":[1,{"x":2,"y":3}],"b":[1.0,{"y":3.0,"x":2.0}],"c":[1,{"x":2,"y":4}],
+        "same":"${.a == .b}","differ":"${.a != .b}","other":"${.a == .c}",
+        "keys":"${.a[1] == .b[1]}"
+    }"#,
+    );
+    let o = doc.as_object().unwrap();
+    assert_eq!(o["same"], Value::Bool(true));
+    assert_eq!(o["differ"], Value::Bool(false));
+    assert_eq!(o["other"], Value::Bool(false));
+    assert_eq!(o["keys"], Value::Bool(true));
+}
+
+#[test]
 fn fallback_is_lazy_and_context_precedes_defaults() {
     let context = json(r#"{"missing":3,"disabled":9,"nothing":9,"broken":"${.unknown}"}"#);
     let doc = json(
