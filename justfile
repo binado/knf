@@ -27,6 +27,12 @@ check:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --lib --all-features
 
+book:
+    mdbook build
+
+serve:
+    mdbook serve --open
+
 # Mirrors the CI `test` job, minus the `deps` and `package` jobs.
 ci: format-check lint test build doc
 

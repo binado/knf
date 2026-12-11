@@ -1,5 +1,11 @@
 //! Load ordered configs and emit resolved [`Value`]s.
 //!
+//! [`load_configs`] reads JSON or TOML files into separate layers. Combine
+//! those layers with [`knf::merge_configs`], then use [`Emit::emit`] to choose
+//! the output format. Use [`Policy::Strict`] to reject lossy conversions.
+//! The [Rust guide](https://binado.github.io/knf/rust.html) walks through
+//! the example below, including the input files.
+//!
 //! # Example
 //!
 //! With `base.toml` and `prod.toml` in the working directory:

@@ -1,0 +1,12 @@
+[book]
+title = "The knf Guide"
+description = "Compose JSON and TOML configurations from the command line, Python, and Rust."
+src = "docs"
+
+[build]
+build-dir = "target/book"
+
+[output.html]
+git-repository-url = "https://github.com/binado/knf"
+edit-url-template = "https://github.com/binado/knf/edit/main/{path}"
+site-url = "/knf/"

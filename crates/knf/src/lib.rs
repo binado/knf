@@ -1,4 +1,17 @@
-//! `knf <files...>`: merge configs left to right and print one document.
+//! Run the knf command line from a Rust program.
+//!
+//! [`run_from`] accepts the same arguments as the executable, including
+//! the program name. It writes to the standard streams and returns the
+//! exit status.
+//!
+//! ```
+//! let status = knf_cli::run_from(["knf", "-c", "worker.threads=8", "--to", "json"]);
+//! assert_eq!(status, 0);
+//! ```
+//!
+//! See the [command-line guide](https://binado.github.io/knf/cli.html) for
+//! flags and examples. To work with the merged value directly, use
+//! [`knf_convert::load_configs`] and [`knf::merge_configs`].
 
 mod cli;
 mod explain;
