@@ -27,16 +27,15 @@ pub enum ScanError {
     /// `${` with no `}` after it.
     #[error("unterminated `${{` at offset {offset}")]
     Unterminated { offset: usize },
-    /// References nested deeper than 10 levels.
-    #[error("references nested deeper than {MAX_NESTING} levels at offset {offset}")]
-    TooDeep { offset: usize },
+    /// A body too large for the expression parser.
+    #[error("expression exceeds {MAX_BYTES} bytes at offset {offset}")]
+    TooLong { offset: usize },
     /// `${}` — a reference to nothing.
     #[error("empty reference `${{}}`")]
     EmptyRef,
 }
 
-/// The deepest `${` nesting a reference may have; `${a}` is one level.
-pub const MAX_NESTING: usize = 10;
+const MAX_BYTES: usize = 4096;
 
 /// Classifies `s`. A malformed reference becomes [`Piece::Malformed`]; an
 /// unterminated one consumes the rest of the string.
@@ -78,14 +77,14 @@ fn pieces(s: &str) -> Vec<Piece<'_>> {
             Some(b'{') => {
                 push_literal(&mut pieces, &s[literal..at]);
                 let body_start = at + 2;
-                let Some((rel_end, depth)) = closing_brace(&s[body_start..]) else {
+                let Some(rel_end) = closing_brace(&s[body_start..]) else {
                     pieces.push(Piece::Malformed(ScanError::Unterminated { offset: at }));
                     literal = s.len();
                     break;
                 };
                 let body = &s[body_start..body_start + rel_end];
-                pieces.push(if depth > MAX_NESTING {
-                    Piece::Malformed(ScanError::TooDeep { offset: at })
+                pieces.push(if body.len() > MAX_BYTES {
+                    Piece::Malformed(ScanError::TooLong { offset: at })
                 } else if body.is_empty() {
                     Piece::Malformed(ScanError::EmptyRef)
                 } else {
@@ -102,37 +101,29 @@ fn pieces(s: &str) -> Vec<Piece<'_>> {
     pieces
 }
 
-/// The offset of the `}` closing a body that starts at `body[0]`, and the
-/// deepest nesting seen, skipping nested `${...}` and `$$` pairs.
-fn closing_brace(body: &str) -> Option<(usize, usize)> {
-    let bytes = body.as_bytes();
-    let mut depth = 1;
-    let mut deepest = 1;
-    let mut i = 0;
-    while i < bytes.len() {
-        match (bytes[i], bytes.get(i + 1)) {
-            (b'$', Some(b'$')) => i += 2,
-            (b'$', Some(b'{')) => {
-                depth += 1;
-                deepest = deepest.max(depth);
-                i += 2;
+/// Ignore braces in strings and keep unsupported constructs in one diagnostic.
+fn closing_brace(body: &str) -> Option<usize> {
+    let mut quoted = false;
+    let mut depth = 0;
+    let mut bytes = body.bytes().enumerate();
+    while let Some((i, byte)) = bytes.next() {
+        match byte {
+            b'\\' if quoted => {
+                bytes.next();
             }
-            (b'}', _) => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((i, deepest));
-                }
-                i += 1;
-            }
-            _ => i += 1,
+            b'"' => quoted = !quoted,
+            b'{' if !quoted => depth += 1,
+            b'}' if !quoted && depth == 0 => return Some(i),
+            b'}' if !quoted => depth -= 1,
+            _ => {}
         }
     }
     None
 }
 
-fn push_literal<'a>(pieces: &mut Vec<Piece<'a>>, text: &'a str) {
-    if !text.is_empty() {
-        pieces.push(Piece::Literal(text));
+fn push_literal<'a>(pieces: &mut Vec<Piece<'a>>, s: &'a str) {
+    if !s.is_empty() {
+        pieces.push(Piece::Literal(s));
     }
 }
 
@@ -224,26 +215,19 @@ mod tests {
     }
 
     #[test]
-    fn nested_references_keep_their_raw_body() {
-        assert_eq!(scan("${a${b}}"), Scanned::Whole("a${b}"));
-        assert_eq!(scan("${a.${b}.c}"), Scanned::Whole("a.${b}.c"));
-        assert_eq!(scan("${${${a}}}"), Scanned::Whole("${${a}}"));
-        assert_eq!(template("x${a.${b}}y"), [lit("x"), re("a.${b}"), lit("y")]);
+    fn braces_and_escaped_quotes_in_strings() {
+        assert_eq!(scan(r#"${"a\"}"}"#), Scanned::Whole(r#""a\"}""#));
+        assert_eq!(scan("${{a: 1}}"), Scanned::Whole("{a: 1}"));
     }
 
     #[test]
-    fn nesting_is_limited() {
-        let deep = |n: usize| format!("{}a{}", "${".repeat(n), "}".repeat(n));
-        assert!(matches!(scan(&deep(MAX_NESTING)), Scanned::Whole(_)));
+    fn expression_size_limit() {
+        let body = "x".repeat(MAX_BYTES);
+        assert_eq!(scan(&format!("${{{body}}}")), Scanned::Whole(&body));
         assert_eq!(
-            template(&deep(MAX_NESTING + 1)),
-            [malformed(ScanError::TooDeep { offset: 0 })]
+            template(&format!("${{{body}x}}")),
+            [malformed(ScanError::TooLong { offset: 0 })]
         );
-    }
-
-    #[test]
-    fn an_escaped_open_inside_a_body_does_not_nest() {
-        assert_eq!(scan("${a$${b}"), Scanned::Whole("a$${b"));
     }
 
     #[test]

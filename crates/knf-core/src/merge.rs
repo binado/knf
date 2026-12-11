@@ -128,7 +128,7 @@ mod tests {
     }
 
     fn configs() -> [Value; 2] {
-        [object(&[("a", "1")]), object(&[("b", "${a}")])]
+        [object(&[("a", "1")]), object(&[("b", "${.a}")])]
     }
 
     #[test]
@@ -136,9 +136,9 @@ mod tests {
         let opts = MergeOptions::default();
         assert_eq!(
             merge_configs(configs(), &opts, None).unwrap(),
-            object(&[("a", "1"), ("b", "${a}")])
+            object(&[("a", "1"), ("b", "${.a}")])
         );
-        let interpolation = InterpolationOptions::new(&Value::String);
+        let interpolation = InterpolationOptions::new();
         assert_eq!(
             merge_configs(configs(), &opts, Some(interpolation)).unwrap(),
             object(&[("a", "1"), ("b", "1")])

@@ -76,7 +76,7 @@ def test_exec_loads_resolved_native_values(tmp_path, entry_point):
             pytest.fail(f"knf script not found at {executable}; install the wheel")
 
     (tmp_path / "base.toml").write_text(
-        "run_date = 2024-03-14\nseed = 1\nliteral = '$${seed}'\n", encoding="utf-8"
+        "run_date = 2024-03-14\nseed = 1\nliteral = '$${.seed}'\n", encoding="utf-8"
     )
     (tmp_path / "pilot.toml").write_text("replicate = 2\n", encoding="utf-8")
     (tmp_path / "fit.py").write_text(
@@ -97,7 +97,7 @@ if not (snapshot.is_absolute() and snapshot.suffix == ".toml" and snapshot.is_fi
 expected = {
     "run_date": date(2024, 3, 14),
     "seed": 42,
-    "literal": "${seed}",
+    "literal": "${.seed}",
     "replicate": 2,
 }
 if knf.config() != expected:

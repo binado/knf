@@ -11,6 +11,7 @@ repository.workspace = true
 name = "knf"
 
 [dependencies]
+jaq-core = "3.1.2"
 indexmap.workspace = true
 toml_datetime.workspace = true
 fast-glob.workspace = true

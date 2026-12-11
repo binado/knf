@@ -124,7 +124,7 @@ fn run_pipeline(
     }
     let interpolation = cli
         .interpolate
-        .then(|| InterpolationOptions::new(&parse_inline).with_context(context.as_ref()));
+        .then(|| InterpolationOptions::new().with_context(context.as_ref()));
     let merged = merge_configs(values, opts, interpolation)
         .map_err(|err| explain::explain_interp(err, cli.with.as_deref()))?;
     let emit = to.unwrap_or_else(|| Emit::matching(format, Layout::pretty(!cli.compact)));

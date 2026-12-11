@@ -120,20 +120,22 @@ separate keys; single-quoted spans are literal.
     #[arg(long, requires = "to")]
     pub strict: bool,
 
-    /// Resolve ${key.path} and ${env:VAR} references in the merged document
+    /// Evaluate jq expressions against the merged document
     #[arg(
         short = 'i',
         long,
         long_help = "\
-Resolve ${key.path} and ${env:VAR} references in the merged document.
+Evaluate jq expressions against the merged document.
 
+Use the supported jq subset. Environment values are strings.
 A whole-string reference keeps the value's type; an embedded one becomes text.
 $$ is a literal $. References bind to the final document, and a whole-string
 reference merges exactly as the value it names: an object referent merges with
 an object from another config. --shallow forces replacement.
 
-  data_dir = \"${root}/data\"
-  port     = \"${env:PORT}\""
+  data_dir = \"${.root}/data\"
+  port     = \"${$ENV.PORT | tonumber}\"
+  batch    = \"${.workers * .size}\""
     )]
     pub interpolate: bool,
 

@@ -30,7 +30,7 @@ def test_deep_merge_replaces_non_dict_pairs_wholesale():
 
 def test_deep_merge_does_not_reinterpolate_resolved_values(tmp_path):
     base = tmp_path / "base.toml"
-    base.write_text('root = "old"\npath = "${root}/data"\n', encoding="utf-8")
+    base.write_text('root = "old"\npath = "${.root}/data"\n', encoding="utf-8")
 
     cfg = load([base], interpolate=True)
     assert deep_merge(cfg, {"root": "new"}) == {"root": "new", "path": "old/data"}

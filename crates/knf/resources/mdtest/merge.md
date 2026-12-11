@@ -181,13 +181,13 @@ $ knf -c a.b=1 --to json --compact
 `base.json`:
 
 ```json
-{"defaults":{"port":1,"host":"h"},"staging":"${defaults}","prod":"${staging}"}
+{"defaults":{"port":1,"host":"h"},"staging":"${.defaults}","prod":"${.staging}"}
 ```
 
 `over.json`:
 
 ```json
-{"staging":{"port":2},"read":"${staging.port}"}
+{"staging":{"port":2},"read":"${.staging.port}"}
 ```
 
 #### Deep merge
@@ -219,8 +219,8 @@ $ knf base.json over.json -i --shallow staging --compact
 `base.toml`:
 
 ```toml
-staging = '${defaults}'
-prod = '${staging}'
+staging = '${.defaults}'
+prod = '${.staging}'
 
 [defaults]
 port = 1
@@ -230,7 +230,7 @@ host = 'h'
 `over.toml`:
 
 ```toml
-read = '${staging.port}'
+read = '${.staging.port}'
 
 [staging]
 port = 2

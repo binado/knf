@@ -25,12 +25,12 @@ dump(config, "merged.toml")
 - `deep_merge(base, exp, overrides)` applies that pipeline to dicts, left to
   right. `deep_merge()` returns `{}`. `deep_merge(cfg, overrides)` is the
   two-dict form and does not re-run interpolation unless `interpolate=True`.
-  `context` is one dict and requires `interpolate=True`. `format` (`"json"`
-  by default, or `"toml"`) parses whole-string `${env:NAME}` values the way
-  files of that format do. The result is a new tree. Don't pass an
+  `context` is one dict and requires `interpolate=True`. Environment
+  values are strings. Use `${$ENV.PORT | tonumber}` for a number.
+  The result is a new tree. Don't pass an
   already-interpolated config with `interpolate=True`: escaped or
   environment-supplied `${...}` text would be resolved again.
-- `interpolate=True` resolves `${key.path}` and `${env:NAME}` against the
+- `interpolate=True` resolves `${.key.path}` and `${$ENV.NAME}` against the
   final document. A whole-string reference merges as the value it names, so
   an object referent merges with an object from another file.
 - `context="config.toml"` supplies one same-format filepath without merging it;

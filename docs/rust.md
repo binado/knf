@@ -36,9 +36,9 @@ retry count inherited from the base file.
 ## Follow the data
 
 1. `load_configs` reads each file separately and records the input format.
-2. `merge_configs` combines the values. The example enables references and
-   uses the input format to parse environment values. Pass `None` as the last
-   argument to leave references as literal text.
+2. `merge_configs` combines the values. `InterpolationOptions::new()` enables
+   jq expressions and reads environment values as strings. Pass `None` as
+   the last argument to leave expressions as literal text.
 3. `emit` produces JSON. `Policy::Strict` rejects a conversion that would
    [lose information](conversion.md).
 

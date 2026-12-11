@@ -91,9 +91,9 @@ proptest! {
         let opts = MergeOptions { shallow: shallow.map(|pattern| pattern.parse().unwrap()) };
         let expected = merge_with_interpolation([wrap(left.clone()), wrap(right.clone())], &opts, &options(None)).unwrap();
         let (referent, configs) = if reference_right {
-            (right, [wrap(left), wrap(Value::String("${referent}".into()))])
+            (right, [wrap(left), wrap(Value::String("${.referent}".into()))])
         } else {
-            (left, [wrap(Value::String("${referent}".into())), wrap(right)])
+            (left, [wrap(Value::String("${.referent}".into())), wrap(right)])
         };
         let context = Value::Object([("referent".to_owned(), referent)].into_iter().collect());
         let out = merge_with_interpolation(configs, &opts, &options(Some(&context))).unwrap();
@@ -110,6 +110,5 @@ fn options(context: Option<&Value>) -> InterpolationOptions<'_> {
     InterpolationOptions {
         context,
         env: &NoEnv,
-        parse_inline: &Value::String,
     }
 }

@@ -65,17 +65,17 @@ pub fn explain_interp(err: InterpError, context: Option<&Path>) -> anyhow::Error
             let unresolved = has(|kind| matches!(kind, ProblemKind::Unresolved { .. }));
             if syntax {
                 help.push_str(
-                    "\nhelp: a reference is `${key.path}` (with `[n]` for array elements) or `${env:NAME}`; write `$$` for a literal `$`",
+                    "\nhelp: use jq expressions such as `${.key.path}` or `${$ENV.NAME}` and write `$$` for a literal `$`",
                 );
             }
             if unresolved {
                 if has_context {
                     help.push_str(
-                        "\nhelp: `${key.path}` names a key in the merged document or --with context, `${env:NAME}` an environment variable",
+                        "\nhelp: `${.key.path}` names a key in the merged document or --with context, `${$ENV.NAME}` an environment variable",
                     );
                 } else {
                     help.push_str(
-                    "\nhelp: `${key.path}` names a key in the merged document, `${env:NAME}` an environment variable",
+                    "\nhelp: `${.key.path}` names a key in the merged document, `${$ENV.NAME}` an environment variable",
                     );
                 }
             }

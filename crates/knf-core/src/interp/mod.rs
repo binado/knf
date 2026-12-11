@@ -1,17 +1,10 @@
-//! `${key.path}` and `${env:VAR}` resolution over ordered configs.
-//!
-//! A whole-string reference (`"${p}"`) takes the referent's value and type; an
-//! embedded one (`"x/${p}"`) stringifies, and containers are an error there.
-//! `$$` is a literal `$`. The environment is injected through [`Env`].
-//!
-//! A reference body is itself interpolated first, so `${a.${b}}` reads the
-//! path `a` followed by whatever `b` holds; inner values must be scalars.
-//!
-//! Configs fold as expressions, so a whole-string reference merges exactly as
-//! the value it names would. References bind to the final document.
+//! Bounded jq expressions over the final merged document.
+//! A whole expression keeps its type. Templates accept scalar text.
+//! Direct paths keep their graph identity so overrides can replace children.
 
 mod error;
 mod graph;
+mod query;
 mod report;
 mod scan;
 
@@ -20,19 +13,15 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 
-use crate::{MergeOptions, RefPath, Seg, Value};
+use crate::{MergeOptions, Seg, Value};
 
 pub use error::{Cycle, InterpError, Origin, Problem, ProblemKind, Problems, Syntax};
 pub use scan::ScanError;
 
-use graph::{Body, Expr, Graph, Id, Node, Object, Part, Shape, Stack};
+use graph::{Expr, Graph, Id, Node, Object, Part, Shape, Stack};
 use report::{Outcome, Reported, Sink};
 
-/// The environment namespace, matched as a literal prefix so `${a:b}` is the
-/// ordinary key `a:b`.
-const ENV: &str = "env:";
-
-/// Where `${env:NAME}` reads from. [`ProcessEnv`](crate::ProcessEnv) reads the
+/// Where `${$ENV.NAME}` reads from. [`ProcessEnv`](crate::ProcessEnv) reads the
 /// real environment.
 pub trait Env {
     /// The variable, or `None` if it is unset.
@@ -43,19 +32,22 @@ pub trait Env {
 pub struct InterpolationOptions<'a> {
     /// Fallback document for paths absent from the output. A present value, including null, wins.
     pub context: Option<&'a Value>,
-    /// Source for environment references. Embedded references keep their raw text.
+    /// Source for environment references. Values are always strings.
     pub env: &'a dyn Env,
-    /// Parser for whole environment references. Pass `&Value::String` to keep the raw text.
-    pub parse_inline: &'a dyn Fn(String) -> Value,
+}
+
+impl Default for InterpolationOptions<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<'a> InterpolationOptions<'a> {
     /// Read the process environment, with no context.
-    pub fn new(parse_inline: &'a dyn Fn(String) -> Value) -> Self {
+    pub fn new() -> Self {
         Self {
             context: None,
             env: &crate::ProcessEnv,
-            parse_inline,
         }
     }
 
@@ -87,7 +79,7 @@ pub fn merge_with_interpolation(
         Graph::from_configs(configs, merge_options.shallow.as_ref(), options.context);
     let mut resolver = Resolver {
         env: options.env,
-        parse_inline: options.parse_inline,
+        budget: query::Budget::default(),
         graph,
         doc,
         context,
@@ -113,7 +105,7 @@ pub fn interpolate(doc: Value, options: &InterpolationOptions<'_>) -> Result<Val
 /// Resolves and caches graph nodes against the output and context roots.
 struct Resolver<'a> {
     env: &'a dyn Env,
-    parse_inline: &'a dyn Fn(String) -> Value,
+    budget: query::Budget,
     graph: Graph<'a>,
     doc: Id,
     context: Option<Id>,
@@ -136,14 +128,40 @@ enum Evaluated {
 }
 
 impl Resolver<'_> {
+    fn dependency_limit(&self) -> bool {
+        self.visiting.len() + self.shaping.len() >= 96
+            && self.visiting.iter().chain(&self.shaping).any(|&id| {
+                matches!(
+                    self.graph.nodes[id].expr,
+                    Expr::WholeRef(_) | Expr::Template(_)
+                )
+            })
+    }
+
     fn eval(&mut self, id: Id) -> Result<Outcome<Value>, Cycle> {
         if let Some(done) = self.values.get(&id) {
+            if let Ok(value) = done
+                && let Err(message) = self.budget.reserve_copy(value)
+            {
+                return Ok(Err(self.limit_error(id, message)));
+            }
             return Ok(done.clone());
+        }
+        if self.dependency_limit() {
+            return Ok(Err(self.limit_error(id, "dependency depth limit exceeded")));
         }
         let value = match self.within(Stack::Visiting, id, |resolver| resolver.eval_uncached(id))? {
             Evaluated::Here(value) => value,
             Evaluated::Forward(over) => self.eval(over)?,
         };
+        if matches!(
+            self.graph.nodes[id].expr,
+            Expr::WholeRef(_) | Expr::Template(_)
+        ) && let Ok(v) = &value
+            && let Err(message) = self.budget.reserve_copy(v)
+        {
+            return Ok(Err(self.limit_error(id, message)));
+        }
         self.values.insert(id, value.clone());
         Ok(value)
     }
@@ -199,9 +217,7 @@ impl Resolver<'_> {
         Ok(entries.map(Value::Object))
     }
 
-    /// The text of the string or reference body written at `at`, with its
-    /// references spliced in. The result is not scanned again. Every part is
-    /// tried, so that all of their problems are reported.
+    /// Evaluate all parts for diagnostics. Never rescan the resulting text.
     fn expand(&mut self, parts: &[Part], at: Id) -> Result<Outcome<String>, Cycle> {
         let mut texts = Vec::with_capacity(parts.len());
         for part in parts {
@@ -217,51 +233,51 @@ impl Resolver<'_> {
     }
 
     /// Embedded position: the referent is rendered as text.
-    fn splice(&mut self, body: &Body, at: Id) -> Result<Outcome<String>, Cycle> {
-        let reference = match self.expand(&body.0, at)? {
-            Ok(reference) => reference,
-            Err(reported) => return Ok(Err(reported)),
-        };
-        if let Some(name) = reference.strip_prefix(ENV) {
-            return Ok(self.env_value(name, &reference, at));
-        }
-        let target = match self.target(&reference, at)? {
+    fn splice(&mut self, body: &str, at: Id) -> Result<Outcome<String>, Cycle> {
+        let target = match self.expression(body, at)? {
             Ok(target) => target,
             Err(reported) => return Ok(Err(reported)),
         };
         Ok(self.eval(target)?.and_then(|value| {
             value.stringify().ok_or_else(|| {
-                let kind = value.kind();
-                self.report(at, ProblemKind::NotStringifiable { reference, kind })
+                self.report(
+                    at,
+                    ProblemKind::NotStringifiable {
+                        reference: body.to_owned(),
+                        kind: value.kind(),
+                    },
+                )
             })
         }))
     }
 
-    /// The variable `reference` names, which must be set.
-    fn env_value(&mut self, name: &str, reference: &str, at: Id) -> Outcome<String> {
-        if name.is_empty() {
-            return Err(self.report(at, ProblemKind::Syntax(Syntax::EmptyEnvName)));
-        }
-        self.env.lookup(name).ok_or_else(|| {
-            let reference = reference.to_string();
-            self.report(at, ProblemKind::Unresolved { reference })
-        })
-    }
-
-    /// The node a reference names, which must be a path to something.
-    fn target(&mut self, reference: &str, at: Id) -> Result<Outcome<Id>, Cycle> {
-        let path = match reference.parse::<RefPath>() {
-            Ok(path) => path.into_segs(),
-            Err(error) => {
-                let body = reference.to_string();
-                let syntax = Syntax::Path { body, error };
-                return Ok(Err(self.report(at, ProblemKind::Syntax(syntax))));
-            }
+    fn limit_error(&mut self, id: Id, message: &str) -> Reported {
+        let site = self
+            .shaping
+            .iter()
+            .chain(&self.visiting)
+            .rev()
+            .copied()
+            .find(|&node| matches!(self.graph.nodes[node].expr, Expr::WholeRef(_)))
+            .unwrap_or(id);
+        let body = match &self.graph.nodes[site].expr {
+            Expr::WholeRef(body) => body.to_string(),
+            Expr::Template(parts) => parts
+                .iter()
+                .find_map(|part| match part {
+                    Part::Ref(body) => Some(body.to_string()),
+                    _ => None,
+                })
+                .unwrap_or_default(),
+            _ => "…".to_owned(),
         };
-        Ok(self.lookup(&path)?.ok_or_else(|| {
-            let reference = reference.to_string();
-            self.report(at, ProblemKind::Unresolved { reference })
-        }))
+        self.report(
+            site,
+            ProblemKind::Syntax(Syntax::Expression {
+                body,
+                message: message.to_owned(),
+            }),
+        )
     }
 
     /// Records a problem with the string at node `at`.
@@ -300,35 +316,35 @@ mod tests {
     }
 
     fn failure(doc: Value) -> String {
-        interpolate(doc, &InterpolationOptions::new(&Value::String))
+        interpolate(doc, &InterpolationOptions::new())
             .expect_err("should fail")
             .to_string()
     }
 
     #[test]
     fn a_failure_found_while_shaping_is_not_reported_again() {
-        let b = ("b", text("${t.${x}}"));
-        let x = ("x", text("${missing}"));
-        let a = ("a", text("${x.k}"));
+        let b = ("b", text("${.t[.x]}"));
+        let x = ("x", text("${.missing}"));
+        let a = ("a", text("${.x.k}"));
         // Only `a` reads through `x`, which shapes it before it is evaluated.
         assert_eq!(
             failure(object(&[a, b.clone(), x.clone()])),
-            "unresolved reference\n  --> x: `missing`\n  --> a: `x.k`"
+            "unresolved reference\n  --> x: `.missing`\n  --> a: `.x.k`"
         );
         assert_eq!(
             failure(object(&[b, x])),
-            "unresolved reference\n  --> x: `missing`"
+            "unresolved reference\n  --> x: `.missing`"
         );
     }
 
     #[test]
     fn a_container_reports_every_failing_child() {
-        let children = || [("a", text("${one}")), ("b", text("x${two}"))];
+        let children = || [("a", text("${.one}")), ("b", text("x${.two}"))];
         let list = Value::Array(children().map(|(_, value)| value).to_vec());
         for container in [object(&children()), list] {
-            let report = failure(object(&[("c", container), ("copy", text("n=${c}"))]));
-            assert!(report.contains("`one`"), "{report}");
-            assert!(report.contains("`two`"), "{report}");
+            let report = failure(object(&[("c", container), ("copy", text("n=${.c}"))]));
+            assert!(report.contains("`.one`"), "{report}");
+            assert!(report.contains("`.two`"), "{report}");
             // Embedding the failed container adds nothing.
             assert_eq!(report.lines().count(), 3, "{report}");
         }

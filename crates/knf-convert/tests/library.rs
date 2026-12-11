@@ -57,7 +57,7 @@ fn shallow_terminal_overlays_and_interpolation_compose() {
         ("prod.json", r#"{"db":{"host":"b"}}"#),
     ]);
     let paths = [dir.path().join("base.json"), dir.path().join("prod.json")];
-    let overlay = overlay(json!({"port": 443, "data": "${root}/data"}));
+    let overlay = overlay(json!({"port": 443, "data": "${.root}/data"}));
 
     let mut configs = knf_convert::load_configs(&paths, LoadOptions::default())
         .expect("configs load")
@@ -69,7 +69,6 @@ fn shallow_terminal_overlays_and_interpolation_compose() {
         &InterpolationOptions {
             context: None,
             env: &knf::ProcessEnv,
-            parse_inline: &|text| InputFormat::Toml.parse_inline(text),
         },
     )
     .expect("document references resolve");
@@ -241,7 +240,7 @@ fn interpolate_resolves_against_a_supplied_environment() {
 
     let dir = tree(&[(
         "base.json",
-        r#"{"port":"${env:PORT}","url":"x:${env:PORT}"}"#,
+        r#"{"port":"${$ENV.PORT | tonumber}","url":"x:${$ENV.PORT}"}"#,
     )]);
     let merged = merge_files(&[dir.path().join("base.json")], &MergeOptions::default())
         .expect("merge succeeds");
@@ -250,21 +249,20 @@ fn interpolate_resolves_against_a_supplied_environment() {
         &InterpolationOptions {
             context: None,
             env: &StubEnv,
-            parse_inline: &|text| InputFormat::Json.parse_inline(text),
         },
     )
     .expect("the stub supplies PORT");
 
-    // Whole-string takes the typed value, embedded splices the raw text.
+    // Only the explicit conversion produces a number.
     assert_eq!(merged, json!({"port": 8080, "url": "x:8080"}));
 }
 
 #[test]
 fn merge_does_not_interpolate() {
-    let dir = tree(&[("base.json", r#"{"a":"${b}","b":"literal"}"#)]);
+    let dir = tree(&[("base.json", r#"{"a":"${.b}","b":"literal"}"#)]);
     let merged = merge_files(&[dir.path().join("base.json")], &MergeOptions::default())
         .expect("no references are resolved");
-    assert_eq!(merged, json!({"a": "${b}", "b": "literal"}));
+    assert_eq!(merged, json!({"a": "${.b}", "b": "literal"}));
 }
 
 #[test]
@@ -306,7 +304,7 @@ fn native_toml_preserves_special_values_and_precision() {
             .unwrap()
             .values;
     let mut merged = knf::merge(configs, &MergeOptions::default());
-    let overlay = "copy=${date}"
+    let overlay = "copy=${.date}"
         .parse::<knf::PathLeaf<String>>()
         .unwrap()
         .map_leaf(|text| InputFormat::Toml.parse_inline(text))
@@ -317,7 +315,6 @@ fn native_toml_preserves_special_values_and_precision() {
         &InterpolationOptions {
             context: None,
             env: &EmptyEnv,
-            parse_inline: &|text| InputFormat::Json.parse_inline(text),
         },
     )
     .unwrap();

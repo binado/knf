@@ -42,14 +42,14 @@ When working with dictionaries, supply the context as a dictionary too.
 
 ```python
 job = knf.deep_merge(
-    {"worker": {"retries": "${defaults.retries}"}},
+    {"worker": {"retries": "${.defaults.retries}"}},
     context={"defaults": {"retries": 3}},
     interpolate=True,
 )
 ```
 
-`context` requires `interpolate=True`. For whole-string environment references,
-`deep_merge` parses values as JSON by default. Pass `format="toml"` for TOML.
+`context` requires `interpolate=True`. Environment variables are strings.
+Use `${$ENV.PORT | tonumber}` when you need a numeric port.
 
 Enable interpolation once, after assembling all the layers. Running it twice
 can expand escaped text or references supplied by an environment variable.

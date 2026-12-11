@@ -36,7 +36,7 @@ knf merges files from left to right. Use either JSON or TOML for all inputs.
 In `base.toml`, let a worker inherit its settings from a shared table.
 
 ```toml
-worker = "${defaults}"
+worker = "${.defaults}"
 
 [defaults]
 threads = 2
@@ -65,6 +65,9 @@ retries = 5
 
 The worker keeps its own thread count and inherits the **final** retry count.
 To replace the whole table and drop inherited settings, add `--shallow worker`.
+
+With `-i` you can also compute `${.workers * .size}` or read a numeric port
+with `${$ENV.PORT | tonumber}`. See the [jq subset and migration guide](docs/interpolation.md).
 
 ## How does knf compare with Rust’s `config` crate?
 

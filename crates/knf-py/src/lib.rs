@@ -60,7 +60,7 @@ fn load<'py>(
     let merged = py
         .detach(move || {
             let Configs {
-                format,
+                format: _,
                 values,
                 context,
             } = load_configs(
@@ -71,9 +71,8 @@ fn load<'py>(
                 },
             )
             .map_err(Failure::Load)?;
-            let parse_inline = |text| format.parse_inline(text);
-            let interpolation = interpolate
-                .then(|| InterpolationOptions::new(&parse_inline).with_context(context.as_ref()));
+            let interpolation =
+                interpolate.then(|| InterpolationOptions::new().with_context(context.as_ref()));
             merge_configs(values, &opts, interpolation).map_err(Failure::Interpolate)
         })
         .map_err(|failure| match failure {
@@ -89,13 +88,12 @@ fn load<'py>(
 /// is a key-path glob whose matches replace wholesale. With `interpolate`,
 /// references bind to the final document and a whole-string reference merges
 /// as the value it names. `context` is one object used only for interpolation,
-/// with output-first lookup; it requires `interpolate=True`. `format` selects
-/// how whole-string environment values are parsed (`json` or `toml`).
+/// with output-first lookup; it requires `interpolate=True`. Environment variables are strings.
 ///
 /// Don't pass an already-interpolated config with `interpolate=True`: escaped
 /// or environment-supplied `${...}` text would be resolved again.
 #[pyfunction]
-#[pyo3(signature = (*configs, interpolate = false, shallow = None, context = None, format = "json"))]
+#[pyo3(signature = (*configs, interpolate = false, shallow = None, context = None))]
 #[allow(clippy::needless_pass_by_value)] // pyo3 extracts owned `Bound` arguments
 fn deep_merge<'py>(
     py: Python<'py>,
@@ -103,7 +101,6 @@ fn deep_merge<'py>(
     interpolate: bool,
     shallow: Option<&str>,
     context: Option<Bound<'py, PyDict>>,
-    format: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
     if context.is_some() && !interpolate {
         return Err(PyValueError::new_err("context requires interpolate=True"));
@@ -112,9 +109,6 @@ fn deep_merge<'py>(
         .map(str::parse)
         .transpose()
         .map_err(|err: KeyGlobError| PyValueError::new_err(err.to_string()))?;
-    let format: InputFormat = format
-        .parse()
-        .map_err(|_| PyValueError::new_err("format must be 'json' or 'toml'"))?;
     let opts = MergeOptions { shallow };
     let values = configs
         .iter()
@@ -127,9 +121,8 @@ fn deep_merge<'py>(
         .transpose()?;
     let merged = py
         .detach(move || {
-            let parse_inline = |text| format.parse_inline(text);
-            let interpolation = interpolate
-                .then(|| InterpolationOptions::new(&parse_inline).with_context(context.as_ref()));
+            let interpolation =
+                interpolate.then(|| InterpolationOptions::new().with_context(context.as_ref()));
             merge_configs(values, &opts, interpolation)
         })
         .map_err(|err| InterpolationError::new_err(err.to_string()))?;

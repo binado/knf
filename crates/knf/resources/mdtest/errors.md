@@ -212,7 +212,7 @@ help: `knf config/*.toml` merges its files
 `a.json`:
 
 ```json
-{"a":"${nope}"}
+{"a":"${.nope}"}
 ```
 
 `b.toml`:
